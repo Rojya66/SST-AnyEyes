@@ -84,6 +84,7 @@ CCS可修改上述运行变量；修改默认值需改相应宏或初始化表�
 | 39102 | 三级 | `FaultTypeFLAG.Breaker` 或端口 bit1，断路器兼容状态 |
 | 39103 | 三级 | **仅** `FaultTypeFLAG.Communication` |
 | 39104 | 三级 | **仅** `FaultTypeFLAG.Sync` |
+| 39105 | 三级 | `CHB_FAULT_FAN_CONFIG`，闭环预充风扇阈值发送条件、拒绝回报或等待确认超时 |
 
 `main.H` 对端口 bit13/14 的旧注释是“通信/SYNC”，但当前 HVAC 软件故障处置实际用它们记录 OV/OC。报告层不按这两个端口位产生 39103/39104，而使用已锁存的 `HVAC_OV_Fault/HVAC_OC_Fault`。若只有总故障和无歧义细分以外的位，保留 19101 与原始故障字，不猜测来源。
 
