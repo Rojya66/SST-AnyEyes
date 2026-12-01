@@ -34,7 +34,7 @@ volatile FPGA_InterfaceBLOCK FPGA_Interface[15];
 XXG_PortRunFLAG PortRunFLAG;
 volatile uchar Flag_RemoteControlRegulate;
 ushort rtt;
-ushort HA_PM_A1 = 1U, HA_PM_A2 = 1U, HA_PM_B1 = 2U, HA_PM_B2, HA_PM_C1, HA_PM_C2 = 4U;
+ushort HA_PM_A1 = 0x81U, HA_PM_A2 = 0xC1U, HA_PM_B1 = 2U, HA_PM_B2, HA_PM_C1, HA_PM_C2 = 4U;
 static uint16_t parameter_value = 6800U;
 static uint16_t storage_busy, storage_result;
 static uint16_t telemetry_ready;
@@ -160,20 +160,25 @@ static void CheckBridgeAndSwitchCommands(void)
 
 static void CheckObservationWhileRunning(void)
 {
+    static const uint16_t hidden_ports[] = {0x0080U, 0x8000U};
+    unsigned int index;
     g_chb_dab_status.state = CHB_STATE_RUNNING;
-    DPRAM_V2_Words[0x0101U] = 0x0100U;
+    DPRAM_V2_Words[0x0101U] = 0x7F7FU;
     DPRAM_V2_Words[0x0102U] = 0x0002U;
-    DPRAM_V2_Words[0x0103U] = 0x0008U;
+    DPRAM_V2_Words[0x0103U] = 0x4100U; /* UNIT8 and UNIT14 on the second 501. */
     Control(13U, SST_PARAM_OK);
-    assert(SstDpramV2_ObservationMask(0U) == 0x0100U);
+    assert(SstDpramV2_ObservationMask(0U) == 0x7F7FU);
     assert(SstDpramV2_ObservationMask(1U) == 0x0002U);
-    assert(SstDpramV2_ObservationMask(2U) == 0x0008U);
-    DPRAM_V2_Words[0x0101U] = 1U;
-    DPRAM_V2_Words[0x0103U] = 0x4000U;
-    Control(13U, SST_PARAM_RANGE);
-    assert(SstDpramV2_ObservationMask(0U) == 0x0100U);
-    assert(SstDpramV2_ObservationMask(2U) == 0x0008U);
-    assert(HA_PM_A1 == 1U && HA_PM_A2 == 1U && HA_PM_B1 == 2U && HA_PM_C2 == 4U);
+    assert(SstDpramV2_ObservationMask(2U) == 0x4100U);
+    for (index = 0U; index < sizeof(hidden_ports) / sizeof(hidden_ports[0]); ++index)
+    {
+        DPRAM_V2_Words[0x0101U] = 1U;
+        DPRAM_V2_Words[0x0103U] = hidden_ports[index];
+        Control(13U, SST_PARAM_RANGE);
+        assert(SstDpramV2_ObservationMask(0U) == 0x7F7FU);
+        assert(SstDpramV2_ObservationMask(2U) == 0x4100U);
+    }
+    assert(HA_PM_A1 == 0x81U && HA_PM_A2 == 0xC1U && HA_PM_B1 == 2U && HA_PM_C2 == 4U);
     g_chb_dab_status.state = CHB_STATE_STOPPED;
 }
 
@@ -211,18 +216,18 @@ static void CheckParameterTransactions(void)
 {
     unsigned before = right_writes;
     DPRAM_V2_Words[0x0226U] = 7050U;
-    DPRAM_V2_Words[0x01FFU] = 1U;
+    DPRAM_V2_Words[0x01FFU] = 0x0202U;
     SstDpramHost_Service();
-    assert(DPRAM_V2_Words[0x01FFU] == 1U && right_writes == before);
+    assert(DPRAM_V2_Words[0x01FFU] == 0x0202U && right_writes == before);
     telemetry_ready = 1U;
     Send(2U);
-    CheckParameter(1U, SST_PARAM_OK, 1U, 0xFFFFU);
+    CheckParameter(0x0202U, SST_PARAM_OK, 1U, 0xFFFFU);
     assert(parameter_value == 7050U && right_writes == before + 1U);
 
     DPRAM_V2_Words[0x0226U] = 0U;
-    DPRAM_V2_Words[0x01FFU] = 1U;
+    DPRAM_V2_Words[0x01FFU] = 0x0202U;
     Send(2U);
-    CheckParameter(1U, SST_PARAM_RANGE, 2U, 0x0226U);
+    CheckParameter(0x0202U, SST_PARAM_RANGE, 2U, 0x0226U);
     assert(DPRAM_V2_Words[0x0226U] == 7050U);
 
     CheckSave(SST_PARAM_OK, 2U);
@@ -238,6 +243,13 @@ static void CheckParameterTransactions(void)
     DPRAM_V2_Words[0x01FFU] = 4U;
     Send(2U);
     CheckParameter(4U, SST_PARAM_OK, 6U, 0xFFFFU);
+
+    /* A legacy screen can stage values but cannot apply them to the new layout. */
+    DPRAM_V2_Words[0x0226U] = 7200U;
+    DPRAM_V2_Words[0x01FFU] = 1U;
+    Send(2U);
+    CheckParameter(1U, SST_DPRAM_V2_UNSUPPORTED, 7U, 0xFFFFU);
+    assert(parameter_value == 6800U && DPRAM_V2_Words[0x0226U] == 6800U);
 }
 #endif
 #endif
@@ -252,9 +264,9 @@ int main(void)
     assert(DPRAM_V2_Words[0x0500U] == 0U);
     SstDpramHost_Initialize();
     assert(left_reads == 1U && right_writes == 1U);
-    assert(DPRAM_V2_Words[0x0500U] == 0x5353U && DPRAM_V2_Words[0x0501U] == 0x0201U);
+    assert(DPRAM_V2_Words[0x0500U] == 0x5353U && DPRAM_V2_Words[0x0501U] == 0x0202U);
     assert(DPRAM_V2_Words[0x0100U] == 0U && DPRAM_V2_Words[0x0504U] == 0U);
-    assert(SstDpramV2_ObservationMask(0U) == 0x0101U);
+    assert(SstDpramV2_ObservationMask(0U) == 0x4101U);
     assert(SstDpramV2_ObservationMask(1U) == (SST_PHASE_A_ONLY_TEST ? 0U : 2U));
     assert(SstDpramV2_ObservationMask(2U) == (SST_PHASE_A_ONLY_TEST ? 0U : 0x0400U));
     CheckParameter(0U, SST_PARAM_OK, 0U, 0xFFFFU);
@@ -267,9 +279,9 @@ int main(void)
     Control(1U, SST_PARAM_DENIED);
     assert(!g_chb_dab_command.run_enable);
     DPRAM_V2_Words[0x0226U] = 1U;
-    DPRAM_V2_Words[0x01FFU] = 1U;
+    DPRAM_V2_Words[0x01FFU] = 0x0202U;
     Send(2U);
-    CheckParameter(1U, SST_PARAM_DENIED, 1U, 0xFFFFU);
+    CheckParameter(0x0202U, SST_PARAM_DENIED, 1U, 0xFFFFU);
     DPRAM_V2_Words[0x01FFU] = 4U;
     Send(2U);
     CheckParameter(4U, SST_PARAM_OK, 2U, 0xFFFFU);

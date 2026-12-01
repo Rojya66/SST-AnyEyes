@@ -14,6 +14,7 @@
 #include "SstLegacyParameters.h"
 #include "SstFault.h"
 #include "DPRAM.h"
+#include "CpuTask.h"
 #define CHECK(condition) do { if(!(condition)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #condition); exit(1); } } while(0)
 
 /* DEFAULTS */
@@ -45,6 +46,7 @@ volatile uint16_t *HostHalfword(uint32_t address)
     ++mailbox_accesses;
     return &mailbox;
 }
+uint32_t SstBoard_GetTick1ms(void) { return (uint32_t)g_chb_dab_status.tick_10ms * 10U; }
 uint8_t r_eeprom_byte_read(uint8_t page, uint8_t offset)
 { CHECK(page >= 6U && page <= 8U); return eeprom[page * 64U + offset]; }
 uint8_t r_eeprom_section_read(uint8_t page,uint8_t offset,uint8_t length,uint8_t *data)

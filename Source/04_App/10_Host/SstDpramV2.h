@@ -4,7 +4,7 @@
 #include <stdint.h>
 
 /* Modbus 零基 16 位字地址。 */
-#define SST_DPRAM_V2_PHASE_MASK 0x3FFFU
+#define SST_DPRAM_V2_WIRE_VERSION 0x0202U
 #define SST_DPRAM_V2_CONTROL 0x0100U
 #define SST_DPRAM_V2_CONTROL_WORDS 4U
 #define SST_DPRAM_V2_PARAMETER_OP 0x01FFU

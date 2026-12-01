@@ -79,6 +79,13 @@ static struct {
     unsigned short supported, generation, off_count, on_count;
     unsigned short reply_generation, confirmed, rejected;
 } fake_fan_config[16];
+static unsigned short fake_unit_reset_high, fake_unit_reset_pulses;
+static void Module_HW_RST(unsigned short active)
+{
+    if (active != 0U && fake_unit_reset_high == 0U)
+        ++fake_unit_reset_pulses;
+    fake_unit_reset_high = active;
+}
 static unsigned char fake_fo_phases = 7U;
 static unsigned short fake_fo_enable[3];
 static unsigned short fake_fo_input[3][2];
@@ -386,6 +393,7 @@ static void setup(unsigned short mode) {
     enable_outside_critical = 0U;
     fake_interrupt_enabled = 1U;
     fake_ac_pwm = fake_dab_pwm = 0;
+    fake_fo_phases = 7U;
     memset(FPGA_Interface, 0, sizeof(FPGA_Interface));
     memset(&Port_DOUT, 0, sizeof(Port_DOUT));
     memset(&PortRunFLAG, 0, sizeof(PortRunFLAG));
@@ -421,18 +429,22 @@ static void step(unsigned long n, float grid_peak, float current_peak) {
 }
 static unsigned long enter_closed(unsigned short strategy) {
     unsigned long n;
+    unsigned long limit = 20000UL;
+#ifdef CHB_PRECHARGE_FO_WAIT_10MS
+    limit += 100UL * CHB_PRECHARGE_FO_WAIT_10MS; /* 100 TAD samples per 10 ms tick. */
+#endif
     setup(CHB_AC_MODE_CLOSED_LOOP);
     g_chb_dab_params.startup_strategy = strategy;
     g_chb_dab_params.precharge_stable_10ms = 2U;
     g_chb_dab_params.kt1_settle_10ms = 2U;
     g_chb_dab_params.pll_lock_10ms = 2U;
     g_chb_dab_command.run_enable = g_chb_dab_command.dab_enable = 1U;
-    for(n = 1; n < 20000UL; ++n) {
+    for(n = 1; n < limit; ++n) {
         step(n, 311.0F, 2.0F);
         if(g_chb_dab_status.state == CHB_STATE_RUNNING) break;
         assert(g_chb_dab_status.state != CHB_STATE_FAULT);
     }
-    assert(n < 20000UL && g_chb_dab_status.pll_locked != 0U);
+    assert(n < limit && g_chb_dab_status.pll_locked != 0U);
     assert(g_chb_dab_status.kt1_close_command && fake_ac_pwm && fake_dab_pwm);
     return n + 1UL;
 }
@@ -512,6 +524,9 @@ int main(void) {
     g_chb_dab_command.run_enable = 1U;
     for(n = 1; n <= 500UL; ++n) step(n, 0.0F, 0.0F);
     assert(g_chb_dab_status.fault_code == CHB_FAULT_PRECHARGE_TIMEOUT);
+#ifdef CHB_PRECHARGE_FO_WAIT_10MS
+    assert(fake_fo_phases == 0U); /* The precharge deadline expires before arming. */
+#endif
     assert(!fake_ac_pwm && !fake_dab_pwm); finish("precharge_timeout");
 
 #ifdef SST_HOST_EXPECT_DC_LOG_UPDATES

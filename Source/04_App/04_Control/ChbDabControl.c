@@ -12,12 +12,16 @@
 
 #include "FaultCheck.h"
 #include "ChbDabControl.h"
+#include "ChbBuildConfig.h"
 #include "SstSinglePhase.h"
 #include "SstPi.h"
 #include "ControlInit.h"
 #include "interrupt.h"
 #include "vofa.h"
 #include <float.h>
+#if SST_ENABLE_DPRAM && SST_ENABLE_SWITCH_FEEDBACK
+#include "SstDpramV2.h"
+#endif
 
 /* CHB_PI：π 浮点常量。 */
 #define CHB_PI 3.14159265358979323846F
@@ -38,6 +42,15 @@
 #define CHB_UNIT_LINK_DROPPED 2U
 #define CHB_UNIT_LINK_UDC_STALE 4U
 #define CHB_FAN_CONFIG_TIMEOUT_10MS 20U
+#define CHB_PRECHARGE_FO_WAIT_10MS 300U
+#define CHB_PRECHARGE_UNIT_RESET_10MS 2U
+
+enum
+{
+    CHB_PRECHARGE_RESET_IDLE,
+    CHB_PRECHARGE_RESET_HELD,
+    CHB_PRECHARGE_RESET_RELEASED
+};
 
 /* 预充状态机当拍确认的项目，遥测按物理检查顺序显示。 */
 #define PRECHARGE_READY_SWITCH 0x01U
@@ -172,7 +185,15 @@ static unsigned short s_switch_waiting_feedback; /* 1等待本次动作反馈，
 static unsigned long s_last_service_tick; /* s_last_service_tick：主循环上次推进状态机的 10 ms 节拍。 */
 static unsigned short s_open_loop_fo_pending; /* 初次开环布防后等下一拍再检查FO。 */
 static unsigned short s_precharge_stable_count; /* s_precharge_stable_count：预充连续达标的 10 ms 拍数。 */
+static unsigned long s_precharge_enter_tick; /* QF1 等待与 KT1 确认共用的预充总计时。 */
+#if SST_ENABLE_SWITCH_FEEDBACK
+static unsigned long s_precharge_qf1_samples; /* QF1 实际连续合位的采样数。 */
+#endif
+static unsigned long s_precharge_reset_tick; /* UNIT 清锁存脉冲最近一次边沿。 */
+static unsigned short s_precharge_reset_state;
 static unsigned short s_precharge_ready; /* 最近一拍 PRECHARGE 实际完成的判断。 */
+static unsigned short s_precharge_heartbeat_samples; /* 布防前的连续全在线采样数。 */
+static unsigned short s_precharge_fo_armed; /* 本次预充已布防，后续失联时保留保护。 */
 static unsigned short s_fan_config_wait_ticks; /* 全部所需 UNIT 首次在线后开始计时。 */
 #if !SST_BENCH_INPUT_SIM
 static unsigned short s_fan_config_groups; /* 本次事务中已提交的 501 板位图。 */
@@ -774,6 +795,11 @@ static void Chb_SetKt1(unsigned short close)
 }
 
 #if SST_ENABLE_SWITCH_FEEDBACK
+static unsigned short Chb_Qf1IsClosed(void)
+{
+    return (g_chb_dab_status.qf1_closed != 0U) && (g_chb_dab_status.qf1_open == 0U);
+}
+
 /*==================================================================
  * 函数功能: 读取QF1、KT1实际辅助触点，并连续确认目标位置
  * 输入参数: 无
@@ -1050,7 +1076,7 @@ static unsigned short Chb_FanConfigReady(void)
     return (state == CHB_FAN_CONFIG_CONFIRMED) || (state == CHB_FAN_CONFIG_DEFAULTS);
 }
 
-/* 从全部 UNIT 首次在线起留 200 ms，继续受原预充总计时限制。 */
+/* KT1 到位之后，从全部 UNIT 在线起留 200 ms 等待风扇配置确认。 */
 static unsigned short Chb_FanConfigTimedOut(unsigned short unit_link_flags)
 {
     if (Chb_FanConfigReady())
@@ -1058,13 +1084,16 @@ static unsigned short Chb_FanConfigTimedOut(unsigned short unit_link_flags)
         s_fan_config_wait_ticks = 0U;
         return 0U;
     }
-    if ((s_fan_config_wait_ticks == 0U) && ((unit_link_flags & CHB_UNIT_LINK_MISSING) != 0U))
+    if ((unit_link_flags & (CHB_UNIT_LINK_MISSING | CHB_UNIT_LINK_DROPPED)) != 0U)
+    {
+        s_fan_config_wait_ticks = 0U;
         return 0U;
+    }
     s_fan_config_wait_ticks++;
     return s_fan_config_wait_ticks > CHB_FAN_CONFIG_TIMEOUT_10MS;
 }
 
-/* 旁路和发波前核对701实时FO、首锁存及403汇总反馈。 */
+/* 布防和发波前核对701实时FO、首锁存及403汇总反馈。 */
 static unsigned short Chb_ModuleFOClear(void)
 {
 #if SST_BENCH_INPUT_SIM
@@ -1278,6 +1307,7 @@ static void Chb_SetLegacyStatus(unsigned short port_status)
 static void Chb_EnterState(unsigned short state)
 {
     unsigned short mode; /* mode：本次入口使用的控制模式，启动后始终使用锁存值。 */
+    unsigned short previous_state;
     unsigned int interrupt_state; /* interrupt_state：状态发布的原 CPU 中断状态。 */
 
     mode = s_active_ac_mode;
@@ -1314,12 +1344,28 @@ static void Chb_EnterState(unsigned short state)
     /*
      * 状态入口动作集中在这里，避免状态切换时遗漏硬件动作：
      * STOPPED       -> 全部封波；闭环分QF1、释放KT1，开环不接管外部开关；
-     * PRECHARGE     -> 合QF1，KT1保持释放；收到QF1合位后再累计预充电压；
-     * KT1_SETTLE    -> 保持KT1吸合，收到KT1合位且延时结束后等待PLL；
+     * PRECHARGE     -> 合QF1，KT1保持释放，等QF1合位达到定时旁路时间；
+     * KT1_SETTLE    -> 保持KT1吸合，确认触点后执行电压、UNIT清锁存、风扇和FO检查；
      * WAIT_PLL      -> 闭环等待 PLL 连续锁定；
      * RUNNING       -> 按命令分别解锁 CHB 和 DAB；
      * FAULT         -> 全部封波并锁存故障。
      */
+    previous_state = g_chb_dab_status.state;
+    if ((previous_state == CHB_STATE_STOPPED) && (state == CHB_STATE_KT1_SETTLE))
+    {
+        g_chb_dab_status.qf1_close_command = 1U; /* 已有合位，只接管目标位置。 */
+        Port_DOUT.Dout.Qf1OpenPulse = 0U;
+        s_switch_action_tick = g_chb_dab_status.tick_10ms;
+        s_switch_waiting_feedback = 1U;
+    }
+    if ((state == CHB_STATE_STOPPED) || (state == CHB_STATE_FAULT))
+    {
+#if !SST_BENCH_INPUT_SIM
+        if (s_precharge_reset_state == CHB_PRECHARGE_RESET_HELD)
+            Module_HW_RST(0U);
+#endif
+        s_precharge_reset_state = CHB_PRECHARGE_RESET_IDLE;
+    }
     /* 先发布首拍屏障，再发布 RUNNING；TAD 抢占期间只能写中性参考。 */
     s_running_entry_pending = (state == CHB_STATE_RUNNING) ? 1U : 0U;
     g_chb_dab_status.state = state;
@@ -1333,6 +1379,31 @@ static void Chb_EnterState(unsigned short state)
         Port_DOUT.Dout.AcFault = (state == CHB_STATE_FAULT) ? 1U : 0U;
     }
     IntGlobalRestore(interrupt_state);
+
+    if ((previous_state == CHB_STATE_STOPPED) &&
+        ((state == CHB_STATE_PRECHARGE) || (state == CHB_STATE_KT1_SETTLE)))
+    {
+        s_precharge_enter_tick = s_state_enter_tick;
+        s_precharge_stable_count = 0U;
+        s_precharge_ready = 0U;
+#if SST_ENABLE_SWITCH_FEEDBACK
+        s_precharge_qf1_samples = 0UL;
+#endif
+        s_precharge_heartbeat_samples = 0U;
+        s_precharge_fo_armed = 0U;
+        s_precharge_reset_state = CHB_PRECHARGE_RESET_IDLE;
+        Chb_DisableAllPwm();
+        (void)Chb_ReadUnitLinks(1U); /* 丢弃本次启动前遗留的掉线事件。 */
+        Chb_BeginFanConfig();
+        if (g_chb_dab_status.fan_config_state == CHB_FAN_CONFIG_FAILED)
+        {
+            ChbDabControl_ForceFault(CHB_FAULT_FAN_CONFIG);
+            return;
+        }
+        Module_FAN_OFF(0U);
+        ControlFLAG.Bbits.Port_Start = 1U;
+        ControlFLAG.Bbits.Port_Stop = 0U;
+    }
 
     switch (state)
     {
@@ -1354,28 +1425,10 @@ static void Chb_EnterState(unsigned short state)
         }
         break;
 
-        case CHB_STATE_PRECHARGE: // 预充态：合QF1，KT1释放，电流经过预充电阻
+        case CHB_STATE_PRECHARGE: // 自动合 QF1，等待定时旁路
         {
-            s_precharge_stable_count = 0U;
-            s_precharge_ready = 0U;
-            Chb_DisableAllPwm();
-            (void)Chb_ReadUnitLinks(1U); /* 合QF1前丢弃上一次有意停机产生的事件。 */
-            Chb_BeginFanConfig();
-            if (g_chb_dab_status.fan_config_state == CHB_FAN_CONFIG_FAILED)
-            {
-                ChbDabControl_ForceFault(CHB_FAULT_FAN_CONFIG);
-                return;
-            }
-            /*
-             * 预充阶段 SVG_EN 和 DAB_EN 均为 0，UNIT 按自身母线电压判据
-             * 控制 FP_OUT0/FP_OUT1，利用风扇负载均压。FAN_OFF=0 保留
-             * 运行态的风扇开启命令，Module_PWMEN/Module_50Hz_PWMEN 不覆盖它。
-             */
-            Module_FAN_OFF(0U);
             Chb_SetKt1(0U);
             Chb_SetQf1(1U);
-            ControlFLAG.Bbits.Port_Start = 1U;
-            ControlFLAG.Bbits.Port_Stop = 0U;
             Chb_SetLegacyStatus(PortStatusNum_Start);
         }
         break;
@@ -1552,9 +1605,11 @@ void ChbDabControl_ReadStartupStatus(CHB_STARTUP_STATUS *status)
 {
     unsigned short state = g_chb_dab_status.state;
     status->active_mode = s_active_ac_mode;
-    status->precharge_stable_10ms = state == CHB_STATE_PRECHARGE ? s_precharge_stable_count : 0U;
+    status->precharge_stable_10ms =
+        (state == CHB_STATE_PRECHARGE || state == CHB_STATE_KT1_SETTLE) ? s_precharge_stable_count : 0U;
     status->pll_stable_10ms = state == CHB_STATE_WAIT_PLL ? s_pll_lock_10ms_count : 0U;
-    status->precharge_ready = state == CHB_STATE_PRECHARGE ? s_precharge_ready : 0U;
+    status->precharge_ready =
+        (state == CHB_STATE_PRECHARGE || state == CHB_STATE_KT1_SETTLE) ? s_precharge_ready : 0U;
     status->topology_valid = Chb_ConfigurationValid();
     status->state_elapsed_10ms = g_chb_dab_status.tick_10ms - s_state_enter_tick;
 }
@@ -1799,6 +1854,36 @@ static void Chb_ServiceOpenLoop(unsigned short new_10ms_tick)
     }
 }
 
+/* 每次预充仅发一次 UNIT 清锁存。持续存在的保护输入会保持故障。 */
+static void Chb_ServicePrechargeReset(unsigned short request)
+{
+    unsigned int interrupt_state = IntGlobalDisable();
+    if ((g_chb_dab_status.state == CHB_STATE_KT1_SETTLE) && (Chb_GateBlocked() == 0U))
+    {
+        unsigned long now = g_chb_dab_status.tick_10ms;
+        if ((request != 0U) && (s_precharge_reset_state == CHB_PRECHARGE_RESET_IDLE))
+        {
+#if SST_BENCH_INPUT_SIM
+            s_precharge_reset_state = CHB_PRECHARGE_RESET_RELEASED;
+#else
+            Module_HW_RST(1U);
+            s_precharge_reset_state = CHB_PRECHARGE_RESET_HELD;
+#endif
+            s_precharge_reset_tick = now;
+        }
+        else if ((s_precharge_reset_state == CHB_PRECHARGE_RESET_HELD) &&
+                 ((now - s_precharge_reset_tick) >= CHB_PRECHARGE_UNIT_RESET_10MS))
+        {
+#if !SST_BENCH_INPUT_SIM
+            Module_HW_RST(0U);
+#endif
+            s_precharge_reset_state = CHB_PRECHARGE_RESET_RELEASED;
+            s_precharge_reset_tick = now;
+        }
+    }
+    IntGlobalRestore(interrupt_state);
+}
+
 /*==================================================================
  * 函数功能: 每个 10 ms 节拍推进预充、旁路、PLL 等待、运行和停机状态
  * 输入参数: 无
@@ -1929,10 +2014,25 @@ void ChbDabControl_Service(void)
     else
     {
         unit_link_flags = Chb_ReadUnitLinks(1U);
-        if (((state == CHB_STATE_KT1_SETTLE || state == CHB_STATE_WAIT_PLL || state == CHB_STATE_RUNNING) &&
-             (unit_link_flags & CHB_UNIT_LINK_MISSING) != 0U) ||
-            ((state == CHB_STATE_KT1_SETTLE || state == CHB_STATE_RUNNING) &&
-             (unit_link_flags & CHB_UNIT_LINK_DROPPED) != 0U))
+        if (((state == CHB_STATE_PRECHARGE) || (state == CHB_STATE_KT1_SETTLE)) &&
+            (s_precharge_fo_armed == 0U))
+        {
+#if SST_BENCH_INPUT_SIM
+            s_precharge_heartbeat_samples = CHB_PRECHARGE_FO_WAIT_10MS + 1U;
+#else
+            /* F2 捕捉两拍之间的掉线。首次全在线是计时起点，还需后续 300 拍。 */
+            if ((unit_link_flags & (CHB_UNIT_LINK_MISSING | CHB_UNIT_LINK_DROPPED)) != 0U)
+                s_precharge_heartbeat_samples = 0U;
+            else if (s_precharge_heartbeat_samples <= CHB_PRECHARGE_FO_WAIT_10MS)
+                ++s_precharge_heartbeat_samples;
+#endif
+            /* UNIT 掉电后旧代号的 ACK 可能仍留在 501，启动期间重新分发。 */
+            if ((unit_link_flags & CHB_UNIT_LINK_DROPPED) != 0U)
+                Chb_BeginFanConfig();
+        }
+        if (((state == CHB_STATE_WAIT_PLL) && ((unit_link_flags & CHB_UNIT_LINK_MISSING) != 0U)) ||
+            (((state == CHB_STATE_KT1_SETTLE && s_precharge_fo_armed != 0U) || state == CHB_STATE_RUNNING) &&
+             ((unit_link_flags & (CHB_UNIT_LINK_MISSING | CHB_UNIT_LINK_DROPPED)) != 0U)))
         {
             ChbDabControl_ForceFault(CHB_FAULT_UNIT_LINK);
             return;
@@ -1940,9 +2040,8 @@ void ChbDabControl_Service(void)
         if (state == CHB_STATE_PRECHARGE || state == CHB_STATE_KT1_SETTLE || state == CHB_STATE_WAIT_PLL)
         {
             Chb_ReadFanConfig();
-            if ((g_chb_dab_status.fan_config_state == CHB_FAN_CONFIG_FAILED) || Chb_FanConfigTimedOut(unit_link_flags))
+            if (g_chb_dab_status.fan_config_state == CHB_FAN_CONFIG_FAILED)
             {
-                g_chb_dab_status.fan_config_state = CHB_FAN_CONFIG_FAILED;
                 ChbDabControl_ForceFault(CHB_FAULT_FAN_CONFIG);
                 return;
             }
@@ -1963,7 +2062,37 @@ void ChbDabControl_Service(void)
         ChbDabControl_ForceFault(CHB_FAULT_SWITCH_FEEDBACK);
         return;
     }
-    /* QF1合位未到不累计预充电压；KT1合位未到不进入PLL等待及发波。 */
+    if (state == CHB_STATE_PRECHARGE)
+    {
+        if (Chb_Qf1IsClosed() == 0U)
+            s_precharge_qf1_samples = 0UL;
+        else if (s_precharge_qf1_samples <= CHB_PRECHARGE_KT1_DELAY_10MS)
+            ++s_precharge_qf1_samples;
+    }
+#if SST_ENABLE_DPRAM
+    if ((state == CHB_STATE_STOPPED) && (g_chb_dab_command.run_enable != 0U) &&
+        (SstDpramV2_SwitchPermission() != 0U))
+    {
+        if ((Chb_Qf1IsClosed() == 0U) || (g_chb_dab_status.kt1_closed == 0U))
+            ChbDabControl_ForceFault(CHB_FAULT_SWITCH_FEEDBACK);
+        else if (Chb_ConfigurationValid() != 0U)
+            Chb_EnterState(CHB_STATE_KT1_SETTLE);
+        return;
+    }
+#endif
+#endif
+
+    if (((state == CHB_STATE_PRECHARGE) || (state == CHB_STATE_KT1_SETTLE)) &&
+        ((g_chb_dab_status.tick_10ms - s_precharge_enter_tick) >= g_chb_dab_params.precharge_timeout_10ms))
+    {
+        ChbDabControl_ForceFault(CHB_FAULT_PRECHARGE_TIMEOUT);
+        return;
+    }
+    if ((state == CHB_STATE_KT1_SETTLE) && (s_precharge_reset_state == CHB_PRECHARGE_RESET_HELD))
+        Chb_ServicePrechargeReset(0U);
+
+#if SST_ENABLE_SWITCH_FEEDBACK
+    /* KT1 实际合位前不累计预充电压，反馈不稳定时清除连续达标计数。 */
     if (g_chb_dab_status.switch_stable_count < g_chb_dab_params.switch_stable_10ms)
     {
         /* 触点不到位时连续确认作废；反馈恢复后，电压和PLL均须重新连续确认。 */
@@ -2002,14 +2131,30 @@ void ChbDabControl_Service(void)
         }
         break;
 
-        case CHB_STATE_PRECHARGE: // 检查配置相的预充电压是否连续达标
+        case CHB_STATE_PRECHARGE:
         {
-            /*
-             * 单相取 A 相模块均压，三相取三相模块均压中的最小值；
-             * 必须连续达到门槛才旁路，超时未达标进入故障。
-             * 此字段不是相内最弱单模块电压；单模块保护仍沿用原 FaultCheck。
-             */
+#if SST_ENABLE_SWITCH_FEEDBACK
+            if (s_precharge_qf1_samples <= CHB_PRECHARGE_KT1_DELAY_10MS)
+                break;
+#elif SST_ENABLE_SWITCH_OUTPUT
+            if (elapsed < CHB_PRECHARGE_KT1_DELAY_10MS)
+                break;
+#endif
+            Chb_EnterState(CHB_STATE_KT1_SETTLE);
+        }
+        break;
+
+        case CHB_STATE_KT1_SETTLE:
+        {
             unsigned short ready = PRECHARGE_READY_SWITCH;
+            if (elapsed < g_chb_dab_params.kt1_settle_10ms)
+                break;
+            if (Chb_FanConfigTimedOut(unit_link_flags))
+            {
+                g_chb_dab_status.fan_config_state = CHB_FAN_CONFIG_FAILED;
+                ChbDabControl_ForceFault(CHB_FAULT_FAN_CONFIG);
+                break;
+            }
             if ((unit_link_flags & CHB_UNIT_LINK_MISSING) == 0U)
                 ready |= PRECHARGE_READY_ONLINE;
             if ((unit_link_flags & CHB_UNIT_LINK_UDC_STALE) == 0U)
@@ -2018,50 +2163,48 @@ void ChbDabControl_Service(void)
                 ready |= PRECHARGE_READY_NO_TIMEOUT;
             if (Chb_FanConfigReady())
                 ready |= PRECHARGE_READY_FAN_CONFIG;
+
             if ((unit_link_flags == 0U) &&
-                (Chb_SetModuleFOArmed(CHB_MODULE_FO_PHASES, CHB_STATE_PRECHARGE) == 0U) &&
-                (Chb_ModuleFOClear() != 0U))
+                (g_chb_dab_status.dc_voltage_min_v >= g_chb_dab_params.precharge_voltage_v) &&
+                (g_chb_dab_status.dc_voltage_min_v <= 1000000.0F))
             {
-                ready |= PRECHARGE_READY_FO;
-                if (g_chb_dab_status.dc_voltage_min_v >= g_chb_dab_params.precharge_voltage_v)
-                    ready |= PRECHARGE_READY_VOLTAGE;
+                ready |= PRECHARGE_READY_VOLTAGE;
+                if (s_precharge_stable_count < g_chb_dab_params.precharge_stable_10ms)
+                    ++s_precharge_stable_count;
+            }
+            else
+                s_precharge_stable_count = 0U;
+
+            if (((ready & PRECHARGE_READY_VOLTAGE) != 0U) &&
+                (s_precharge_stable_count >= g_chb_dab_params.precharge_stable_10ms))
+            {
+                if (s_precharge_reset_state == CHB_PRECHARGE_RESET_IDLE)
+                    Chb_ServicePrechargeReset(1U);
+                if ((s_precharge_reset_state == CHB_PRECHARGE_RESET_RELEASED) &&
+                    (g_chb_dab_status.tick_10ms != s_precharge_reset_tick) &&
+                    (s_precharge_heartbeat_samples > CHB_PRECHARGE_FO_WAIT_10MS) &&
+                    ((ready & PRECHARGE_READY_FAN_CONFIG) != 0U))
+                {
+                    unsigned short changed = Chb_SetModuleFOArmed(CHB_MODULE_FO_PHASES, CHB_STATE_KT1_SETTLE);
+                    s_precharge_fo_armed = 1U;
+                    if ((changed == 0U) && (Chb_ModuleFOClear() != 0U))
+                        ready |= PRECHARGE_READY_FO;
+                }
             }
             s_precharge_ready = ready;
             if (ready == PRECHARGE_READY_ALL)
-            {
-                if (s_precharge_stable_count < 0xFFFFU)
-                {
-                    s_precharge_stable_count++;
-                }
-                if (s_precharge_stable_count >= g_chb_dab_params.precharge_stable_10ms)
-                {
-                    Chb_EnterState(CHB_STATE_KT1_SETTLE);
-                    break;
-                }
-            }
-            else
-            {
-                s_precharge_stable_count = 0U;
-            }
-            if (elapsed >= g_chb_dab_params.precharge_timeout_10ms)
-            {
-                ChbDabControl_ForceFault(CHB_FAULT_PRECHARGE_TIMEOUT);
-            }
-        }
-        break;
-
-        case CHB_STATE_KT1_SETTLE: // KT1实际合位已由上面的反馈检查确认
-        {
-            /* 闭环才经过本步骤；开环已在Chb_ServiceOpenLoop单独处理。 */
-            if ((elapsed >= g_chb_dab_params.kt1_settle_10ms) && Chb_FanConfigReady())
-            {
                 Chb_EnterState(CHB_STATE_WAIT_PLL);
-            }
         }
         break;
 
         case CHB_STATE_WAIT_PLL: // PLL连续锁定后才允许进入运行态
         {
+            if (Chb_FanConfigTimedOut(unit_link_flags))
+            {
+                g_chb_dab_status.fan_config_state = CHB_FAN_CONFIG_FAILED;
+                ChbDabControl_ForceFault(CHB_FAULT_FAN_CONFIG);
+                break;
+            }
             /* PLL 必须连续保持锁定，短暂丢锁会清零计数而不是立即发波。 */
             /* PLL锁定必须连续保持指定的10 ms周期数。 */
             if ((unit_link_flags == 0U) && Chb_FanConfigReady() && (Chb_ModuleFOClear() != 0U) &&

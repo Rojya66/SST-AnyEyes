@@ -3,7 +3,7 @@
 #include "SstParamTypes.h"
 #include "SstHardwareParameters.h"
 
-/* 持久化载荷段索引。v4追加开关反馈时间，v5追加风扇停止和启动阈值。 */
+/* 持久化载荷段索引。v4追加开关反馈时间，v5追加风扇阈值，v6按新接线保存原始位图。 */
 #define SST_STORE_LEGACY_OFFSET 42U
 #define SST_STORE_HARDWARE_OFFSET 50U
 #define SST_STORE_SWITCH_OFFSET (SST_STORE_HARDWARE_OFFSET + SST_HARDWARE_PARAMETER_WORDS)
@@ -49,7 +49,7 @@ extern "C"
  * 执行说明: 后台参数与遥测服务；不从 10 kHz ISR 调用，也不任意访问上位机给出的 RAM 地址。
  *================================================================*/
     void SstParameterStore_LoadPersistent(void);
-    /* 上电仅恢复 v5 风扇阈值，不应用镜像中其他参数。 */
+    /* 上电仅恢复 v5/v6 风扇阈值，不应用镜像中其他参数。 */
     void SstParameterStore_LoadFanThresholds(void);
 
     /*==================================================================

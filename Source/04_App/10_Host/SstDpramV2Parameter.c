@@ -5,6 +5,7 @@
 #include "SstLegacyParameters.h"
 #include "SstParameterStore.h"
 #include "SstParameterTable.h"
+#include "SstUnitLayout.h"
 
 enum
 {
@@ -62,9 +63,11 @@ void SstDpramV2Parameter_Read(uint16_t *words)
     for (index = SST_HW_AD_ENABLE; index <= SST_HW_FB_ENABLE; ++index)
         words[HardwareOffset(index)] = hardware[index];
 
-    /* 501组1对应UNIT 1..8，组2对应UNIT 9..14，空口保留物理编号。 */
+    /* 两块 501 按低/高字节拼接。屏幕每块开放 1..7 口。 */
     for (index = SST_HW_PM_A1; index <= SST_HW_PM_C2; index += 2U)
-        words[HardwareOffset(index)] = hardware[index] | (hardware[index + 1U] << 8U);
+        words[HardwareOffset(index)] = ((hardware[index] & SST_UNIT_BOARD_PM_MASK) |
+                                        (hardware[index + 1U] << SST_UNIT_BOARD_CHANNELS)) &
+                                       SST_UNIT_SCREEN_PM_MASK;
 
     words[V2_SWITCH_STABLE] = g_chb_dab_params.switch_stable_10ms;
     words[V2_SWITCH_TIMEOUT] = g_chb_dab_params.switch_timeout_10ms;
@@ -114,9 +117,20 @@ uint16_t SstDpramV2Parameter_Apply(const uint16_t *words, uint16_t *error_addr)
         hardware[index] = words[HardwareOffset(index)];
     for (index = SST_HW_PM_A1; index <= SST_HW_PM_C2; index += 2U)
     {
-        uint16_t phase_mask = words[HardwareOffset(index)];
-        hardware[index] = phase_mask & 0x00FFU;
-        hardware[index + 1U] = phase_mask >> 8U; /* 接线校验拒绝组2的第7、8口。 */
+        const uint16_t offset = HardwareOffset(index);
+        const uint16_t screen_mask = words[offset];
+        const uint16_t actual = (hardware[index] & SST_UNIT_BOARD_PM_MASK) |
+                                (hardware[index + 1U] << SST_UNIT_BOARD_CHANNELS);
+        uint16_t phase_mask;
+        if ((screen_mask & (uint16_t)~SST_UNIT_SCREEN_PM_MASK) != 0U)
+        {
+            *error_addr = WordAddress(offset);
+            return SST_PARAM_RANGE;
+        }
+        /* 遥调只改变屏幕开放的位，保留 CCS/EEPROM 的两张 501 第 8 口。 */
+        phase_mask = screen_mask | (actual & (uint16_t)~SST_UNIT_SCREEN_PM_MASK);
+        hardware[index] = phase_mask & SST_UNIT_BOARD_PM_MASK;
+        hardware[index + 1U] = phase_mask >> SST_UNIT_BOARD_CHANNELS;
     }
     result = SstHardwareParameters_ValidateAt(hardware, &error_index);
     if (result != SST_PARAM_OK)

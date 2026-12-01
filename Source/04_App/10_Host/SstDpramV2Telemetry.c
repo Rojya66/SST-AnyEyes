@@ -13,11 +13,12 @@
 #include "SstFaultSummary.h"
 #include "SstDpramV2.h"
 #include "SstFault.h"
+#include "SstUnitLayout.h"
 #include <string.h>
 
 #define PHASES 3U
 #define ACTIVE_PHASES (SST_PHASE_A_ONLY_TEST ? 1U : PHASES)
-#define MODULES_PER_PHASE 14U
+#define MODULES_PER_PHASE (2U * SST_UNIT_SCREEN_GROUP_CHANNELS)
 #define MODULE_WORDS 4U
 #define HISTORY_WORDS 18U
 #define LIVE_INTERVAL_10MS 3U
@@ -123,13 +124,15 @@ static void ReadUnitLinks(UNIT_LINK_SNAPSHOT *links)
     uint16_t phase;
     for (phase = 0U; phase < ACTIVE_PHASES; ++phase)
     {
-        uint16_t pm1 = group_masks[phase][0] & 0x00FFU;
-        uint16_t pm2 = group_masks[phase][1] & 0x003FU;
+        uint16_t pm1 = group_masks[phase][0] & SST_UNIT_BOARD_PM_MASK;
+        uint16_t pm2 = group_masks[phase][1] & SST_UNIT_BOARD_PM_MASK;
         uint16_t f1_group1 = pm1 ? Port_UnitLinkRead(s_link_plugin[phase][0]) : 0U;
         uint16_t f1_group2 = pm2 ? Port_UnitLinkRead(s_link_plugin[phase][1]) : 0U;
-        links[phase].pm = pm1 | (pm2 << 8U);
-        links[phase].online = (f1_group1 & pm1) | ((f1_group2 & pm2) << 8U);
-        links[phase].voltage_usable = ((f1_group1 >> 8U) & pm1) | (((f1_group2 >> 8U) & pm2) << 8U);
+        links[phase].pm = pm1 | (pm2 << SST_UNIT_BOARD_CHANNELS);
+        links[phase].online = (f1_group1 & pm1) | ((f1_group2 & pm2) << SST_UNIT_BOARD_CHANNELS);
+        links[phase].voltage_usable = ((f1_group1 >> SST_UNIT_BOARD_CHANNELS) & pm1) |
+                                      (((f1_group2 >> SST_UNIT_BOARD_CHANNELS) & pm2) <<
+                                       SST_UNIT_BOARD_CHANNELS);
     }
 }
 
@@ -204,20 +207,19 @@ static void CaptureProtection(uint16_t core_fault)
     for (phase = 0U; phase < ACTIVE_PHASES; ++phase)
     {
         uint16_t plugin = s_fo_plugin[phase];
-        uint16_t fo_enable = FPGA_Interface[plugin - 2U].FO_EN & SST_DPRAM_V2_PHASE_MASK;
+        uint16_t fo_enable = FPGA_Interface[plugin - 2U].FO_EN;
         s_links[0x00U + phase] = links[phase].pm;                               /* 0580 运行 PM */
         s_links[0x03U + phase] = links[phase].online;                           /* 0583 在线 */
         s_links[0x06U + phase] = links[phase].voltage_usable;                   /* 0586 Udc可用 */
         s_links[0x09U + phase] = links[phase].pm & ~links[phase].online;         /* 0589 当前缺失 */
         s_links[0x0CU + phase] = core_fault == CHB_FAULT_UNIT_LINK
-                                     ? g_chb_dab_status.unit_link_missing[phase] & SST_DPRAM_V2_PHASE_MASK
+                                     ? g_chb_dab_status.unit_link_missing[phase]
                                      : 0U;                                     /* 058C 跳闸位置 */
         s_links[0x0FU + phase] = fo_enable;                                    /* 058F 使能 */
         s_links[0x12U + phase] = Port_FOStatusRead(plugin, 0U) & fo_enable;     /* 0592 实时失光 */
         /* 701 E5 已在事件时按FO使能锁存，换PM/FO后仍保留首报位置。 */
-        s_links[0x15U + phase] = Port_FOStatusRead(plugin, 1U) & SST_DPRAM_V2_PHASE_MASK;
-        s_protection[0x05U + phase] = FPGA_Interface[s_output_plugin[phase] - 2U].SHUTDOWN &
-                                       SST_DPRAM_V2_PHASE_MASK;
+        s_links[0x15U + phase] = Port_FOStatusRead(plugin, 1U);
+        s_protection[0x05U + phase] = FPGA_Interface[s_output_plugin[phase] - 2U].SHUTDOWN;
     }
     s_protection[0x00U] = FPGA_Interface[MainControl_PluginUnit_4 - 2U].FB_EN;
     s_protection[0x01U] = Port_FBStatusRead(0U);
@@ -258,8 +260,8 @@ static void CaptureFanConfig(void)
     s_fan_config[2] = g_chb_dab_status.fan_config_generation;
     for (phase = 0U; phase < ACTIVE_PHASES; ++phase)
     {
-        s_fan_config[3U + phase] = g_chb_dab_status.fan_config_confirmed[phase] & SST_DPRAM_V2_PHASE_MASK;
-        s_fan_config[6U + phase] = g_chb_dab_status.fan_config_rejected[phase] & SST_DPRAM_V2_PHASE_MASK;
+        s_fan_config[3U + phase] = g_chb_dab_status.fan_config_confirmed[phase];
+        s_fan_config[6U + phase] = g_chb_dab_status.fan_config_rejected[phase];
     }
     s_fan_config[9] = g_chb_dab_status.fan_config_state;
 }
@@ -283,7 +285,7 @@ static void CaptureModules(void)
     memset(s_module_words, 0, sizeof(s_module_words));
     for (phase = 0U; phase < PHASES; ++phase)
     {
-        uint16_t selected = SstDpramV2_ObservationMask(phase);
+        uint16_t selected = SstDpramV2_ObservationMask(phase) & SST_UNIT_SCREEN_PM_MASK;
         uint16_t valid = selected & links[phase].online & links[phase].voltage_usable;
         int16_t max_temp = INT16_MIN;
         uint16_t module;
@@ -292,10 +294,12 @@ static void CaptureModules(void)
 
         for (module = 0U; module < MODULES_PER_PHASE; ++module)
         {
-            if (valid & (1U << module))
+            const uint16_t group = module / SST_UNIT_SCREEN_GROUP_CHANNELS;
+            const uint16_t channel = module % SST_UNIT_SCREEN_GROUP_CHANNELS;
+            const uint16_t bit = channel + group * SST_UNIT_BOARD_CHANNELS;
+            if (valid & (1U << bit))
             {
-                uint16_t channel = module % 8U;
-                uint16_t plugin = s_link_plugin[phase][module / 8U];
+                uint16_t plugin = s_link_plugin[phase][group];
                 const volatile FPGA_InterfaceBLOCK *board = &FPGA_Interface[plugin - 2U];
                 uint16_t *words = &s_module_words[MODULE_WORDS * (phase * MODULES_PER_PHASE + module)];
                 int16_t temperature = board->TEMP[channel];
@@ -329,15 +333,15 @@ static void CaptureHistory(uint16_t count, uint32_t sequence)
         words[4] = record.fault_type;
         words[5] = record.port_latch;
         words[6] = record.fb_latch;
-        words[7] = record.fo_a & SST_DPRAM_V2_PHASE_MASK;
-        words[8] = record.fo_b & SST_DPRAM_V2_PHASE_MASK;
-        words[9] = record.fo_c & SST_DPRAM_V2_PHASE_MASK;
+        words[7] = record.fo_a;
+        words[8] = record.fo_b;
+        words[9] = record.fo_c;
         words[10] = record.module_dispose;
         WriteU32(&words[11], (uint32_t)record.tick_10ms);
         WriteU32(&words[13], (uint32_t)record.sequence);
-        words[15] = record.unit_link_missing[0] & SST_DPRAM_V2_PHASE_MASK;
-        words[16] = record.unit_link_missing[1] & SST_DPRAM_V2_PHASE_MASK;
-        words[17] = record.unit_link_missing[2] & SST_DPRAM_V2_PHASE_MASK;
+        words[15] = record.unit_link_missing[0];
+        words[16] = record.unit_link_missing[1];
+        words[17] = record.unit_link_missing[2];
     }
 }
 

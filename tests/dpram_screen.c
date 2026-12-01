@@ -12,6 +12,7 @@
 #include "SstCommand.h"
 #include "SstParameterStore.h"
 #include "SstHardwareParameters.h"
+#include "SstUnitLayout.h"
 
 #define VALIDFLAG 0x55U
 static uint8_t eeprom[1024];
@@ -61,6 +62,7 @@ static struct {float PORT_P,PORT_Q,PORT_V_A,PORT_V_B,PORT_V_C,PORT_I_A,PORT_I_B,
 static void Port_ADProtect_EN(void) {++hardware_writes;}
 static void Port_FO_EN_Set(unsigned a,unsigned b,unsigned c,unsigned d,unsigned e) {(void)a;(void)b;(void)c;(void)d;(void)e;++hardware_writes;}
 static void Port_FB_EN_Set(void) {++hardware_writes;}
+static uint32_t SstBoard_GetTick1ms(void) {return (uint32_t)g_chb_dab_status.tick_10ms * 10U;}
 static uint8_t r_eeprom_byte_read(uint8_t p,uint8_t i) {return eeprom[p*64U+i];}
 static uint8_t r_eeprom_section_read(uint8_t p,uint8_t i,uint8_t n,uint8_t *v)
 {memcpy(v,eeprom+p*64U+i,n);return VALIDFLAG;}

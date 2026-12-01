@@ -45,7 +45,7 @@ def run(project: Path, compiler: str, enabled: bool, template: str) -> str:
         command = [compiler, "-std=c99", "-O2", "-Wall", "-Wextra",
                    "-DSST_ENABLE_SWITCH_OUTPUT=0", "-DSST_ENABLE_SWITCH_FEEDBACK=0", f"-DSST_BENCH_INPUT_SIM={int(enabled)}",
                    "-DSST_SIMULATOR_MODE=1", "-DSST_ENABLE_DPRAM=0",
-                   "-DSST_PHASE_A_ONLY_TEST=0",
+                   "-DCHB_LOAD_EEPROM_PARAMETERS=0", "-DSST_PHASE_A_ONLY_TEST=0",
                    str(unit), "-lm", "-o", str(binary)]
         subprocess.run(command, check=True, capture_output=True, text=True,
                        encoding="utf-8", errors="replace")

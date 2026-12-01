@@ -7,8 +7,9 @@ import tempfile
 import threading
 import unittest
 
-from panel import HistoryJournal, read_fault_names
-from protocol import PARAMETER_COUNT, PARAMETER_START, ModbusTcp, Panel, ProtocolError, SIGNATURE, load_points
+from panel import HistoryJournal, bitmap_modules, read_fault_names
+from protocol import (PARAMETER_APPLY_WIRE, PARAMETER_COUNT, PARAMETER_START, ModbusTcp,
+                      Panel, ProtocolError, SIGNATURE, load_points)
 
 
 class FakeArm(socketserver.StreamRequestHandler):
@@ -60,7 +61,7 @@ class FakeArm(socketserver.StreamRequestHandler):
         operation = memory[0x01FF]
         result = self.server.parameter_result
         addresses = slice(PARAMETER_START, PARAMETER_START + PARAMETER_COUNT)
-        if operation == 1 and result == 0:
+        if operation == PARAMETER_APPLY_WIRE and result == 0:
             self.server.active = memory[addresses]
         memory[addresses] = self.server.active
         memory[0x0508:0x050C] = (operation, result, 0x0201 if result else 0xFFFF, 0)
@@ -111,7 +112,7 @@ class PanelTest(unittest.TestCase):
         self.assertEqual(self.server.writes, [(0x10, 0x0100, (5, 0, 0, 0)), (6, 0x1FFE, 1)])
 
     def test_version_mismatch_writes_nothing(self):
-        self.server.memory[0x0501] = 0x0200
+        self.server.memory[0x0501] = 0x0201
         with self.assertRaisesRegex(ProtocolError, "接口签名或版本"):
             self.panel.control(1)
         with self.assertRaisesRegex(ProtocolError, "接口签名或版本"):
@@ -127,7 +128,8 @@ class PanelTest(unittest.TestCase):
         self.assertEqual(receipt.result, 0)
         self.assertEqual(tuple(active.values()), new_values)
         self.assertEqual((active[0x023D], active[0x023E]), (180, 260))
-        self.assertEqual(self.server.writes[-2:], [(0x10, 0x01FF, (1, *new_values)), (6, 0x1FFE, 2)])
+        self.assertEqual(receipt.operation, 0x0202)
+        self.assertEqual(self.server.writes[-2:], [(0x10, 0x01FF, (0x0202, *new_values)), (6, 0x1FFE, 2)])
         self.server.parameter_result = 3
         receipt, actual = self.panel.parameter(1, (0,) * PARAMETER_COUNT)
         self.assertEqual((receipt.result, receipt.error_address), (3, 0x0201))
@@ -137,6 +139,22 @@ class PanelTest(unittest.TestCase):
         self.assertEqual((receipt.operation, receipt.result, self.server.storage_wait), (2, 0, 0))
         self.assertEqual(actual, active)
         self.assertEqual(self.server.writes[-2:], [(6, 0x01FF, 2), (6, 0x1FFE, 2)])
+
+    def test_screen_unit_masks_keep_board_eighth_ports_diagnostic_only(self):
+        pm = load_points()["PM_A"]
+        self.assertEqual(pm.encode("0x7F7F"), 0x7F7F)
+        for hidden in (0x0080, 0x8000):
+            with self.assertRaisesRegex(ValueError, "0x7F7F"):
+                pm.encode(f"0x{hidden:04X}")
+            with self.assertRaisesRegex(ValueError, "0x7F7F"):
+                self.panel.control(13, (hidden, 0, 0))
+            values = [0] * PARAMETER_COUNT
+            values[0x0236 - PARAMETER_START] = hidden
+            with self.assertRaisesRegex(ValueError, "0x0236"):
+                self.panel.parameter(1, values)
+        self.assertEqual([], self.server.writes)
+        self.assertEqual(bitmap_modules(0x4140), "7、8、14")
+        self.assertEqual(bitmap_modules(0x8080), "501-1 第8口、501-2 第8口")
 
     def test_fan_configuration_exposed_in_live_snapshot(self):
         memory = self.server.memory
@@ -181,7 +199,7 @@ class PanelTest(unittest.TestCase):
         mem[0x0510] = 5
         mem[0x0540:0x0542] = (0, 0x3F80)
         mem[0x0598] = mem[0x059B] = 0x0100
-        mem[0x0620:0x0624] = (0x0280, 0xFFF3, 0x0019, 0x015D)
+        mem[0x061C:0x0620] = (0x0280, 0xFFF3, 0x0019, 0x015D)
         mem[0x0701] = 8
         mem[0x0702] = 39103
         mem[0x0800:0x0802] = (2, 32)
@@ -196,8 +214,8 @@ class PanelTest(unittest.TestCase):
         self.assertEqual(points["fault_first_code"].decode(live), 39103)
         module = self.panel.modules(0)
         self.assertEqual(points["OBS_VALID_A"].decode(module), 0x100)
-        self.assertEqual(points["A09_IR"].format(module), "-1.3")
-        self.assertEqual(points["A09_TEMP"].format(module), "34.9")
+        self.assertEqual(points["A08_IR"].format(module), "-1.3")
+        self.assertEqual(points["A08_TEMP"].format(module), "34.9")
         epoch, history = self.panel.history(None)
         self.assertEqual((epoch, len(history), history[0][15], history[-1][13]), (2, 32, 0x100, 1))
         self.assertEqual(self.panel.history(epoch), (2, None))

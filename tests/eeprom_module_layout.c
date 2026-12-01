@@ -66,9 +66,9 @@ int main(void)
     assert(FPGA_Interface[Input_B_PluginUnit_12-2].FO_EN == 0U);
     assert(FPGA_Interface[Input_C_PluginUnit_16-2].FO_EN == 0U);
     DpramDefaults_InitializeRegulation();
-    assert(PORT_Regulate_DATA_Buf.DPRAM_RemRegulate.FO_1_EN.FO_EN16 == 0x3FFFU);
-    assert(PORT_Regulate_DATA_Buf.DPRAM_RemRegulate.FO_2_EN.FO_EN16 == 0x3FFFU);
-    assert(PORT_Regulate_DATA_Buf.DPRAM_RemRegulate.FO_3_EN.FO_EN16 == 0x3FFFU);
+    assert(PORT_Regulate_DATA_Buf.DPRAM_RemRegulate.FO_1_EN.FO_EN16 == 0xFFFFU);
+    assert(PORT_Regulate_DATA_Buf.DPRAM_RemRegulate.FO_2_EN.FO_EN16 == 0xFFFFU);
+    assert(PORT_Regulate_DATA_Buf.DPRAM_RemRegulate.FO_3_EN.FO_EN16 == 0xFFFFU);
     FpgaInit_ConfigureModuleLayout();
     CheckLayout(defaults);
     assert(Port_SetModuleFOArmed(7U) == 1U);
@@ -90,9 +90,38 @@ int main(void)
         assert(memcmp(words,readback,sizeof(words))==0);
     }
     assert(stateWrites==256U);
+
+    /* Native register layout retains bit7/bit15 for direct configuration. */
+    words[SST_HW_PM_A1] = 0x00FFU;
+    words[SST_HW_PM_A2] = 0x00C1U;
+    words[SST_HW_FO_A_ENABLE] = words[SST_HW_FO_B_ENABLE] = words[SST_HW_FO_C_ENABLE] = 0xFFFFU;
+    assert(SstHardwareParameters_Validate(words) == SST_PARAM_OK);
+    SstHardwareParameters_Apply(words);
+    CheckLayout(words + SST_HW_PM_A1);
+    assert(FPGA_Interface[Input_A_PluginUnit_8 - 2].FO_EN == 0xC1FFU);
+    SstHardwareParameters_Read(readback);
+    assert(memcmp(words, readback, sizeof(words)) == 0);
+
+    /* Seven physical lanes on each 501 leave the eighth ports closed on all phases. */
+    for (unsigned int group = SST_HW_PM_A1; group <= SST_HW_PM_C2; ++group)
+        words[group] = 0x007FU;
+    assert(SstHardwareParameters_Validate(words) == SST_PARAM_OK);
+    SstHardwareParameters_Apply(words);
+    CheckLayout(words + SST_HW_PM_A1);
+    assert(NHA_module_A == 14U && NHA_module_B == 14U && NHA_module_C == 14U);
+    assert(FPGA_Interface[Putout_A_PluginUnit_7 - 2].SHUTDOWN == 0x8080U);
+    assert(FPGA_Interface[Putout_B_PluginUnit_11 - 2].SHUTDOWN == 0x8080U);
+    assert(FPGA_Interface[Putout_C_PluginUnit_15 - 2].SHUTDOWN == 0x8080U);
+    assert(FPGA_Interface[Input_A_PluginUnit_8 - 2].FO_EN == 0x7F7FU);
+    assert(FPGA_Interface[Input_B_PluginUnit_12 - 2].FO_EN == 0x7F7FU);
+    assert(FPGA_Interface[Input_C_PluginUnit_16 - 2].FO_EN == 0x7F7FU);
+    assert(stateWrites == 258U);
+    words[SST_HW_PM_A2] = 0x0100U;
+    assert(SstHardwareParameters_Validate(words) == SST_PARAM_RANGE);
+
     assert(Port_SetModuleFOArmed(0U) == 1U);
     assert(FPGA_Interface[Input_A_PluginUnit_8-2].FO_EN == 0U);
     assert(FPGA_Interface[Input_B_PluginUnit_12-2].FO_EN == 0U);
     assert(FPGA_Interface[MainControl_PluginUnit_4-2].FB_EN == 0xBBBfU);
-    puts("PASS: startup and 256 sparse PM/NUM/TX_EN/SHUTDOWN layouts, 701 FO and 403 FB masks, EEPROM round trip");
+    puts("PASS: startup, sparse layouts, full physical lane masks, 7+7 PM/NUM/TX_EN/SHUTDOWN, 701 FO and 403 FB");
 }

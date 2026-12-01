@@ -7,6 +7,7 @@
 #include "PortStatusData.h"
 #include "ProtectionData.h"
 #include "SstBoardConfig.h"
+#include "SstUnitLayout.h"
 #include "SstControlConfig.h"
 #include "SstTypes.h"
 //###########################################################################
@@ -429,14 +430,14 @@ void Port_AD_Sample(uchar latch)
     {
         if (latch == 0)
         {
-            Port_AD_Buf[6 + i] = FPGA_Interface[Analog_PluginUnit_3 - 2].AD[6 + i];
+            Port_AD_Buf[0 + i] = FPGA_Interface[Analog_PluginUnit_3 - 2].AD[0 + i];
         }
         else
         {
-            Port_AD_Buf[6 + i] = FPGA_Interface[Analog_PluginUnit_3 - 2].AD_LATCH[6 + i];
+            Port_AD_Buf[0 + i] = FPGA_Interface[Analog_PluginUnit_3 - 2].AD_LATCH[0 + i];
         }
 
-        AD_CalTemp = Port_AD_Buf[6 + i];
+        AD_CalTemp = Port_AD_Buf[0 + i];
         ADSample_buffer[i] = AD_CalTemp;
     }
     // 	HWREGH(0x60000628)=Port_AD_Buf[0];
@@ -444,7 +445,7 @@ void Port_AD_Sample(uchar latch)
 #if SST_PHASE_A_ONLY_TEST
     /* 单相试验霍尔标定：AN=0.0305185*有符号 ADC 原码，单位 V；不叠加旧 PT 比及零偏。 */
     HA_Port_Volt_A_Temp = ADSample_buffer[0];
-    ADSample_buffer[0] = 0.0305185 * HA_Port_Volt_A_Temp;
+    ADSample_buffer[0] = 0.298 * HA_Port_Volt_A_Temp;
 
 #else
     HA_Port_Volt_A_Temp = ADSample_buffer[0];
@@ -519,11 +520,11 @@ void Port_AD_Sample(uchar latch)
 
     //port current from module
 
-    if (HA_PM_A1 & 0x007f)
+    if (HA_PM_A1 & SST_UNIT_BOARD_PM_MASK)
     {
         Port_AD_Buf[12] = FPGA_Interface[Com_A1_PluginUnit_5 - 2].Avg_IG;
     }
-    else if (HA_PM_A2 & 0x007f)
+    else if (HA_PM_A2 & SST_UNIT_BOARD_PM_MASK)
     {
         Port_AD_Buf[12] = FPGA_Interface[Com_A2_PluginUnit_6 - 2].Avg_IG;
     }
@@ -532,11 +533,11 @@ void Port_AD_Sample(uchar latch)
         Port_AD_Buf[12] = FPGA_Interface[Com_A1_PluginUnit_5 - 2].Avg_IG;
     }
 
-    if (HA_PM_B1 & 0x007f)
+    if (HA_PM_B1 & SST_UNIT_BOARD_PM_MASK)
     {
         Port_AD_Buf[13] = FPGA_Interface[Com_B1_PluginUnit_9 - 2].Avg_IG;
     }
-    else if (HA_PM_B2 & 0x007f)
+    else if (HA_PM_B2 & SST_UNIT_BOARD_PM_MASK)
     {
         Port_AD_Buf[13] = FPGA_Interface[Com_B2_PluginUnit_10 - 2].Avg_IG;
     }

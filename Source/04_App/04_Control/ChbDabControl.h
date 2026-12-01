@@ -23,7 +23,7 @@ unsigned short ChbDabControl_MaintenanceSwitch(unsigned short close_mask, unsign
 /* CHB_PM_A1_MASK：A1 组在线模块位图，决定模块数及参考尺度。 */
 #define CHB_PM_A1_MASK 0x0001U //7U//0x007FU
 /* CHB_PM_A2_MASK：A2 组在线模块位图，决定模块数及参考尺度。 */
-#define CHB_PM_A2_MASK 0x0000U //0x003FU
+#define CHB_PM_A2_MASK 0x0000U
 /* CHB_PM_B1_MASK：B1 组在线模块位图，决定模块数及参考尺度。 */
 #define CHB_PM_B1_MASK 0x0000U
 /* CHB_PM_B2_MASK：B2 组在线模块位图，决定模块数及参考尺度。 */
@@ -77,7 +77,7 @@ typedef enum
 {
     /* CHB/DAB 状态机的停止状态编号。 */ CHB_STATE_STOPPED = 0,
     /* CHB/DAB 状态机的预充状态编号。 */ CHB_STATE_PRECHARGE = 1,
-    /* KT1吸合反馈及稳定等待；状态编号2保持原屏幕协议。 */ CHB_STATE_KT1_SETTLE = 2,
+    /* KT1合位后预充、UNIT清锁存与FO检查。 */ CHB_STATE_KT1_SETTLE = 2,
     /* CHB/DAB 状态机的等待 PLL状态编号。 */ CHB_STATE_WAIT_PLL = 3,
     /* CHB/DAB 状态机的运行状态编号。 */ CHB_STATE_RUNNING = 4,
     /* CHB/DAB 状态机的故障状态编号。 */ CHB_STATE_FAULT = 5
