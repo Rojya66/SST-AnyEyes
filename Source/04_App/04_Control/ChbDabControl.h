@@ -77,7 +77,7 @@ typedef enum
 {
     /* CHB/DAB 状态机的停止状态编号。 */ CHB_STATE_STOPPED = 0,
     /* CHB/DAB 状态机的预充状态编号。 */ CHB_STATE_PRECHARGE = 1,
-    /* KT1合位后预充、UNIT清锁存与FO检查。 */ CHB_STATE_KT1_SETTLE = 2,
+    /* KT1旁路合位后复查电压、UNIT清锁存与FO检查。 */ CHB_STATE_KT1_SETTLE = 2,
     /* CHB/DAB 状态机的等待 PLL状态编号。 */ CHB_STATE_WAIT_PLL = 3,
     /* CHB/DAB 状态机的运行状态编号。 */ CHB_STATE_RUNNING = 4,
     /* CHB/DAB 状态机的故障状态编号。 */ CHB_STATE_FAULT = 5
@@ -123,7 +123,7 @@ typedef struct
     float modulation_max; /* modulation_max：各活动相调制比绝对值上限，默认 0.98。 */
 
     float precharge_voltage_v;
-    /* precharge_voltage_v：三相时取各相模块均压最小值，单相时取 A 相均压的预充阈值，单位 V。 */
+    /* precharge_voltage_v：每个投入模块的预充阈值，单位 V。 */
     unsigned short precharge_stable_10ms; /* precharge_stable_10ms：预充电压须持续达标的 10 ms 拍数。 */
     unsigned short precharge_timeout_10ms; /* precharge_timeout_10ms：预充允许的最大等待时间，单位 10 ms。 */
     unsigned short kt1_settle_10ms; /* KT1吸合后的机械稳定等待时间，单位10ms。 */

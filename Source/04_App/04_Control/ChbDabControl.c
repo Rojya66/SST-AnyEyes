@@ -11,6 +11,7 @@
 #include <math.h>
 
 #include "FaultCheck.h"
+#include "ADC_Sample.h"
 #include "ChbDabControl.h"
 #include "ChbBuildConfig.h"
 #include "SstSinglePhase.h"
@@ -186,12 +187,9 @@ static unsigned long s_last_service_tick; /* s_last_service_tick：主循环上�
 static unsigned short s_open_loop_fo_pending; /* 初次开环布防后等下一拍再检查FO。 */
 static unsigned short s_precharge_stable_count; /* s_precharge_stable_count：预充连续达标的 10 ms 拍数。 */
 static unsigned long s_precharge_enter_tick; /* QF1 等待与 KT1 确认共用的预充总计时。 */
-#if SST_ENABLE_SWITCH_FEEDBACK
-static unsigned long s_precharge_qf1_samples; /* QF1 实际连续合位的采样数。 */
-#endif
 static unsigned long s_precharge_reset_tick; /* UNIT 清锁存脉冲最近一次边沿。 */
 static unsigned short s_precharge_reset_state;
-static unsigned short s_precharge_ready; /* 最近一拍 PRECHARGE 实际完成的判断。 */
+static unsigned short s_precharge_ready; /* 预充或旁路后复查的条件位图。 */
 static unsigned short s_precharge_heartbeat_samples; /* 布防前的连续全在线采样数。 */
 static unsigned short s_precharge_fo_armed; /* 本次预充已布防，后续失联时保留保护。 */
 static unsigned short s_fan_config_wait_ticks; /* 全部所需 UNIT 首次在线后开始计时。 */
@@ -961,6 +959,51 @@ static unsigned short Chb_ReadUnitLinks(unsigned short consume_events)
 #endif
 }
 
+/* 预充使用每个投入模块的实时电压，避免均压掩盖某个未充满的模块。 */
+static unsigned short Chb_UnitVoltagesReady(void)
+{
+#if SST_BENCH_INPUT_SIM
+    return Chb_DcBusReady();
+#else
+    float threshold = g_chb_dab_params.precharge_voltage_v;
+    unsigned short group, channel;
+
+    for (group = 0U; group < CHB_REQUIRED_MODULE_GROUPS; ++group)
+    {
+        unsigned short mask = *s_unit_masks[group];
+        for (channel = 1U; mask != 0U; ++channel, mask >>= 1U)
+        {
+            if ((mask & 1U) != 0U &&
+                !(Module_AD_Sample(s_unit_plugins[group], channel, ModuleIndex_DCbus_Volt, 0U) >= threshold))
+                return 0U;
+        }
+    }
+    return 1U;
+#endif
+}
+
+/* 旁路前、旁路后分别累计，直到连续满足实际开关位置、收帧和逐模块电压。 */
+static unsigned short Chb_CheckPrecharge(unsigned short unit_link_flags)
+{
+    unsigned short ready = PRECHARGE_READY_SWITCH;
+
+    if ((unit_link_flags & CHB_UNIT_LINK_MISSING) == 0U)
+        ready |= PRECHARGE_READY_ONLINE;
+    if ((unit_link_flags & CHB_UNIT_LINK_UDC_STALE) == 0U)
+        ready |= PRECHARGE_READY_UDC;
+    if ((unit_link_flags & CHB_UNIT_LINK_DROPPED) == 0U)
+        ready |= PRECHARGE_READY_NO_TIMEOUT;
+    if (unit_link_flags == 0U && Chb_UnitVoltagesReady())
+    {
+        ready |= PRECHARGE_READY_VOLTAGE;
+        if (s_precharge_stable_count < g_chb_dab_params.precharge_stable_10ms)
+            ++s_precharge_stable_count;
+    }
+    else
+        s_precharge_stable_count = 0U;
+    return ready;
+}
+
 static void Chb_BeginFanConfig(void)
 {
     unsigned short off_count = g_chb_dab_params.fan_off_count;
@@ -1344,8 +1387,8 @@ static void Chb_EnterState(unsigned short state)
     /*
      * 状态入口动作集中在这里，避免状态切换时遗漏硬件动作：
      * STOPPED       -> 全部封波；闭环分QF1、释放KT1，开环不接管外部开关；
-     * PRECHARGE     -> 合QF1，KT1保持释放，等QF1合位达到定时旁路时间；
-     * KT1_SETTLE    -> 保持KT1吸合，确认触点后执行电压、UNIT清锁存、风扇和FO检查；
+     * PRECHARGE     -> 合QF1，KT1保持释放，经电阻充电到每个投入模块达标；
+     * KT1_SETTLE    -> 保持KT1吸合，确认触点后重新检查Udc，再清UNIT锁存并检查风扇和FO；
      * WAIT_PLL      -> 闭环等待 PLL 连续锁定；
      * RUNNING       -> 按命令分别解锁 CHB 和 DAB；
      * FAULT         -> 全部封波并锁存故障。
@@ -1386,9 +1429,6 @@ static void Chb_EnterState(unsigned short state)
         s_precharge_enter_tick = s_state_enter_tick;
         s_precharge_stable_count = 0U;
         s_precharge_ready = 0U;
-#if SST_ENABLE_SWITCH_FEEDBACK
-        s_precharge_qf1_samples = 0UL;
-#endif
         s_precharge_heartbeat_samples = 0U;
         s_precharge_fo_armed = 0U;
         s_precharge_reset_state = CHB_PRECHARGE_RESET_IDLE;
@@ -1425,7 +1465,7 @@ static void Chb_EnterState(unsigned short state)
         }
         break;
 
-        case CHB_STATE_PRECHARGE: // 自动合 QF1，等待定时旁路
+        case CHB_STATE_PRECHARGE: // 自动合 QF1，经电阻预充
         {
             Chb_SetKt1(0U);
             Chb_SetQf1(1U);
@@ -1435,6 +1475,8 @@ static void Chb_EnterState(unsigned short state)
 
         case CHB_STATE_KT1_SETTLE: // KT1吸合旁路电阻，等待实际合位及机械稳定
         {
+            s_precharge_ready = 0U;
+            s_precharge_stable_count = 0U;
             Chb_SetKt1(1U);
             Chb_SetLegacyStatus(PortStatusNum_Start_Kt1Closed);
         }
@@ -2062,13 +2104,6 @@ void ChbDabControl_Service(void)
         ChbDabControl_ForceFault(CHB_FAULT_SWITCH_FEEDBACK);
         return;
     }
-    if (state == CHB_STATE_PRECHARGE)
-    {
-        if (Chb_Qf1IsClosed() == 0U)
-            s_precharge_qf1_samples = 0UL;
-        else if (s_precharge_qf1_samples <= CHB_PRECHARGE_KT1_DELAY_10MS)
-            ++s_precharge_qf1_samples;
-    }
 #if SST_ENABLE_DPRAM
     if ((state == CHB_STATE_STOPPED) && (g_chb_dab_command.run_enable != 0U) &&
         (SstDpramV2_SwitchPermission() != 0U))
@@ -2092,7 +2127,6 @@ void ChbDabControl_Service(void)
         Chb_ServicePrechargeReset(0U);
 
 #if SST_ENABLE_SWITCH_FEEDBACK
-    /* KT1 实际合位前不累计预充电压，反馈不稳定时清除连续达标计数。 */
     if (g_chb_dab_status.switch_stable_count < g_chb_dab_params.switch_stable_10ms)
     {
         /* 触点不到位时连续确认作废；反馈恢复后，电压和PLL均须重新连续确认。 */
@@ -2133,20 +2167,17 @@ void ChbDabControl_Service(void)
 
         case CHB_STATE_PRECHARGE:
         {
-#if SST_ENABLE_SWITCH_FEEDBACK
-            if (s_precharge_qf1_samples <= CHB_PRECHARGE_KT1_DELAY_10MS)
-                break;
-#elif SST_ENABLE_SWITCH_OUTPUT
-            if (elapsed < CHB_PRECHARGE_KT1_DELAY_10MS)
-                break;
-#endif
-            Chb_EnterState(CHB_STATE_KT1_SETTLE);
+            /* QF1 合位且 KT1 释放时，所有投入模块经电阻连续充到门槛才旁路。 */
+            s_precharge_ready = Chb_CheckPrecharge(unit_link_flags);
+            if ((s_precharge_ready & PRECHARGE_READY_VOLTAGE) != 0U &&
+                s_precharge_stable_count >= g_chb_dab_params.precharge_stable_10ms)
+                Chb_EnterState(CHB_STATE_KT1_SETTLE);
         }
         break;
 
         case CHB_STATE_KT1_SETTLE:
         {
-            unsigned short ready = PRECHARGE_READY_SWITCH;
+            unsigned short ready;
             if (elapsed < g_chb_dab_params.kt1_settle_10ms)
                 break;
             if (Chb_FanConfigTimedOut(unit_link_flags))
@@ -2155,25 +2186,9 @@ void ChbDabControl_Service(void)
                 ChbDabControl_ForceFault(CHB_FAULT_FAN_CONFIG);
                 break;
             }
-            if ((unit_link_flags & CHB_UNIT_LINK_MISSING) == 0U)
-                ready |= PRECHARGE_READY_ONLINE;
-            if ((unit_link_flags & CHB_UNIT_LINK_UDC_STALE) == 0U)
-                ready |= PRECHARGE_READY_UDC;
-            if ((unit_link_flags & CHB_UNIT_LINK_DROPPED) == 0U)
-                ready |= PRECHARGE_READY_NO_TIMEOUT;
+            ready = Chb_CheckPrecharge(unit_link_flags);
             if (Chb_FanConfigReady())
                 ready |= PRECHARGE_READY_FAN_CONFIG;
-
-            if ((unit_link_flags == 0U) &&
-                (g_chb_dab_status.dc_voltage_min_v >= g_chb_dab_params.precharge_voltage_v) &&
-                (g_chb_dab_status.dc_voltage_min_v <= 1000000.0F))
-            {
-                ready |= PRECHARGE_READY_VOLTAGE;
-                if (s_precharge_stable_count < g_chb_dab_params.precharge_stable_10ms)
-                    ++s_precharge_stable_count;
-            }
-            else
-                s_precharge_stable_count = 0U;
 
             if (((ready & PRECHARGE_READY_VOLTAGE) != 0U) &&
                 (s_precharge_stable_count >= g_chb_dab_params.precharge_stable_10ms))
@@ -2208,7 +2223,7 @@ void ChbDabControl_Service(void)
             /* PLL 必须连续保持锁定，短暂丢锁会清零计数而不是立即发波。 */
             /* PLL锁定必须连续保持指定的10 ms周期数。 */
             if ((unit_link_flags == 0U) && Chb_FanConfigReady() && (Chb_ModuleFOClear() != 0U) &&
-                (g_chb_dab_status.pll_locked != 0U) && (Chb_DcBusReady() != 0U) &&
+                (g_chb_dab_status.pll_locked != 0U) && Chb_DcBusReady() && Chb_UnitVoltagesReady() &&
                 (g_chb_dab_command.run_enable != 0U))
             {
                 if (s_pll_lock_10ms_count < 0xFFFFU)
@@ -2746,7 +2761,7 @@ void ChbDabControl_FastStep(void)
         }
     }
 #if SST_PHASE_A_ONLY_TEST
-    /* 单相预充、启动给定和电压外环均只读取 A 相模块均压。 */
+    /* 单相的启动给定和电压外环使用 A 相模块均压。 */
     g_chb_dab_status.dc_voltage_average_v = SVG_Udc_A_Ave;
     g_chb_dab_status.dc_voltage_min_v = SVG_Udc_A_Ave;
     SstSinglePhase_FastStep(

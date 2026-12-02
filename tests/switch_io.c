@@ -32,7 +32,6 @@ static unsigned long start_automatic_precharge(void)
 {
     unsigned long started;
 
-    g_chb_dab_status.dc_voltage_min_v = 0.0F;
     g_chb_dab_command.run_enable = 1U;
     slow(1U);
     started = g_chb_dab_status.tick_10ms;
@@ -43,16 +42,20 @@ static unsigned long start_automatic_precharge(void)
     slow(10U); /* No confirmed QF1 close yet. */
     assert(g_chb_dab_status.state == CHB_STATE_PRECHARGE && Port_DOUT.Dout.Kt1Hold == 0U);
     switches(1U, 0U, 0U);
-    slow(CHB_PRECHARGE_KT1_DELAY_10MS); /* First closed sample plus 199 elapsed ticks. */
-#elif SST_ENABLE_SWITCH_OUTPUT
-    slow(CHB_PRECHARGE_KT1_DELAY_10MS - 1U); /* Request is the start point without DIN. */
+    slow(g_chb_dab_params.switch_stable_10ms - 1U);
 #else
     assert(din_reads == 0U);
 #endif
     assert(g_chb_dab_status.state == CHB_STATE_PRECHARGE && Port_DOUT.Dout.Kt1Hold == 0U);
+    assert(s_precharge_stable_count == 0U);
+    slow(1U);
+    assert(g_chb_dab_status.state == CHB_STATE_PRECHARGE && Port_DOUT.Dout.Kt1Hold == 0U);
+    assert(s_precharge_stable_count == 1U);
     slow(1U);
     assert(g_chb_dab_status.state == CHB_STATE_KT1_SETTLE && Port_DOUT.Dout.Kt1Hold == 1U);
     assert(fake_fo_phases == 0U && fake_ac_pwm == 0U);
+    assert(s_precharge_stable_count == 0U);
+    set_all_unit_voltages(0.0F);
     return started;
 }
 
@@ -70,7 +73,7 @@ static void wait_for_online_at_low_voltage(unsigned long started)
 
 static void qualify_precharge_voltage(void)
 {
-    g_chb_dab_status.dc_voltage_min_v = bus_voltage();
+    set_all_unit_voltages(bus_voltage());
     slow(1U);
     assert(g_chb_dab_status.state == CHB_STATE_KT1_SETTLE && fake_fo_phases == 0U);
     assert(s_precharge_stable_count == 1U && fake_ac_pwm == 0U && fake_unit_reset_pulses == 0U);
@@ -134,7 +137,7 @@ static void verify_precharge_feedback_interruption(void)
     started = start_automatic_precharge();
     switches(1U, 1U, 0U);
     wait_for_online_at_low_voltage(started);
-    g_chb_dab_status.dc_voltage_min_v = bus_voltage();
+    set_all_unit_voltages(bus_voltage());
     slow(1U);
     assert(g_chb_dab_status.state == CHB_STATE_KT1_SETTLE && s_precharge_stable_count == 1U);
     assert(fake_fo_phases == 0U);
@@ -174,7 +177,7 @@ static void verify_online_gate_after_reset(void)
     started = start_automatic_precharge();
     switches(1U, 1U, 0U);
     slow(3U);
-    g_chb_dab_status.dc_voltage_min_v = bus_voltage();
+    set_all_unit_voltages(bus_voltage());
     slow(2U);
     assert(fake_unit_reset_high == 1U && fake_unit_reset_pulses == 1U);
     slow(2U);
@@ -259,7 +262,7 @@ static void verify_manual_preclosed_start(void)
     slow(g_chb_dab_params.qf1_pulse_10ms);
     assert(Port_DOUT.Dout.Qf1ClosePulse == 0U && Port_DOUT.Dout.Kt1Hold == 1U);
 
-    g_chb_dab_status.dc_voltage_min_v = 0.0F;
+    set_all_unit_voltages(0.0F);
     g_chb_dab_status.pll_locked = 0U;
     g_chb_dab_command.run_enable = 1U;
     slow(1U);
@@ -333,7 +336,7 @@ int main(void)
 {
     unsigned int word;
     unsigned long started;
-    assert(CHB_PRECHARGE_KT1_DELAY_10MS == 200U && CHB_PRECHARGE_FO_WAIT_10MS == 300U);
+    assert(CHB_PRECHARGE_FO_WAIT_10MS == 300U);
     saved_parameters = g_chb_dab_params;
     saved_command = g_chb_dab_command;
     verify_register_views();
@@ -485,6 +488,6 @@ int main(void)
     assert(din_reads == 0U);
 #endif
     assert(interrupt_disable_calls == interrupt_restore_calls);
-    puts("QF1/KT1 timing; 2s automatic bypass; UNIT reset and qualified 701 arm; manual preclosed start; open-loop isolation");
+    puts("QF1/KT1 timing; voltage-qualified bypass; UNIT reset and qualified 701 arm; manual preclosed start; open-loop isolation");
     return 0;
 }

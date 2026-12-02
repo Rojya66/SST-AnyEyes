@@ -5,7 +5,7 @@
 控制,0x0103,C 相观察掩码参数,OBS_ARG_C,W 请求,BITS,1,—,1,仅 0x7F7F 中的位,0,V2 观察掩码 RAM,仅操作 13 解释；其他操作屏幕填 0。bit0..6 对应 UNIT1..7，bit8..14 对应 UNIT8..14。,259,40260,0x60000206,0x66000206
 遥调,0x01FF,遥调操作号,PAR_OP,W 请求,U16,1,—,1,2..4 或 0x0202,0,V2 参数分发 → 参数服务／EEPROM,0x0202 整组应用、2 保存活动值、3 从 EEPROM 恢复、4 读取活动值。旧操作 1 返回不支持。候选与实际共用地址。最后写左邮箱 2。,511,40512,0x600003FE,0x660003FE
 遥调,0x0200,最大调制比,MODULATION_MAX,W 请求 / R 实际,U16,1,p.u.,10000,1..9800,0.98,g_chb_dab_params.modulation_max,开环幅值不可超过本项；单相闭环矢量限幅也取本项。,512,40513,0x60000400,0x66000400
-遥调,0x0201,预充完成电压阈值,PRECHARGE_VOLTAGE_V,W 请求 / R 实际,U16,1,V,10,0..30000,280,g_chb_dab_params.precharge_voltage_v,闭环按每个启用相的控制均压比较，同时要求该相所需 UNIT 已在线且 Udc 有效。,513,40514,0x60000402,0x66000402
+遥调,0x0201,预充完成电压阈值,PRECHARGE_VOLTAGE_V,W 请求 / R 实际,U16,1,V,10,0..30000,280,g_chb_dab_params.precharge_voltage_v,自动预充逐台比较投入 PM 模块的实时 Udc，全部在线、Udc 有效且达到此值才累计旁路确认。,513,40514,0x60000402,0x66000402
 遥调,0x0202,预充连续达标时间,PRECHARGE_STABLE_10MS,W 请求 / R 实际,U16,1,10 ms,1,1..65535,20,g_chb_dab_params.precharge_stable_10ms,连续满足 20 拍为 200 ms，条件中断重计。,514,40515,0x60000404,0x66000404
 遥调,0x0203,预充总等待超时,PRECHARGE_TIMEOUT_10MS,W 请求 / R 实际,U16,1,10 ms,1,1..65535,1000,g_chb_dab_params.precharge_timeout_10ms,自进入预充开始累计，默认 10 s；稳定计数重置不会重启总等待计时。,515,40516,0x60000406,0x66000406
 遥调,0x0204,KT1 吸合稳定等待,KT1_SETTLE_10MS,W 请求 / R 实际,U16,1,10 ms,1,0..65535,20,g_chb_dab_params.kt1_settle_10ms,KT1 吸合反馈确认后的机械稳定时间，默认 200 ms。,516,40517,0x60000408,0x66000408
@@ -50,7 +50,7 @@
 遥调,0x022B,原 HVAC 二级过流计时门槛,LEGACY_OC2_TIME,W 请求 / R 实际,U16,1,10 ms,1,0..65534,5,OC_time_SET_L2,严格大于门槛；默认需 6 次 10 ms 递增。,555,40556,0x60000456,0x66000456
 遥调,0x022C,原 HVAC 直流过压定值,LEGACY_OV_LEVEL,W 请求 / R 实际,U16,1,V,1,1..65535,830,OV_level_SET,比较滤波合成量 SVG_Udc_Ave，低于其 95% 清计数。,556,40557,0x60000458,0x66000458
 遥调,0x022D,原 HVAC 直流过压计时门槛,LEGACY_OV_TIME,W 请求 / R 实际,U16,1,10 ms,1,0..65534,5,OV_time_SET,严格大于门槛；默认需 6 次 10 ms 递增。,557,40558,0x6000045A,0x6600045A
-遥调,0x022E,单模块巡检低压阈值,UNIT_SCAN_LOW_V,W 请求 / R 实际,U16,1,V,10,0..65534,350（10 kV 配置）；80（380 V 配置）,HA_L_Voltage_Precharge,闭环 Udc_check() 更新原逐模块低压及汇总标志。低阈值须小于高阈值；与预充状态机的每相均压门槛分列。,558,40559,0x6000045C,0x6600045C
+遥调,0x022E,单模块巡检低压阈值,UNIT_SCAN_LOW_V,W 请求 / R 实际,U16,1,V,10,0..65534,350（10 kV 配置）；80（380 V 配置）,HA_L_Voltage_Precharge,闭环 Udc_check() 更新原逐模块低压及汇总标志。低阈值须小于高阈值；与预充状态机的逐模块门槛分列。,558,40559,0x6000045C,0x6600045C
 遥调,0x022F,单模块巡检高压阈值,UNIT_SCAN_HIGH_V,W 请求 / R 实际,U16,1,V,10,1..65535,780,HA_H_Voltage,闭环 Udc_check() 更新高压巡检标志；当前该巡检函数自身的直接跳闸已注释。高阈值大于低阈值。,559,40560,0x6000045E,0x6600045E
 遥调,0x0230,DSP 闭环软件过流过压使能,SOFTWARE_PROTECTION_ENABLE,W 请求 / R 实际,U16,1,开关,1,0..1,1,g_chb_dab_protection_enable,1 开启、0 临时关闭；同时影响快速及原 HVAC 软件 OC/OV 链，硬件 FO/FB 独立。本项不写 EEPROM。,560,40561,0x60000460,0x66000460
 遥调,0x0231,202 采样保护配置位图,AD_PROTECT_MASK,W 请求 / R 实际,BITS,1,位图,1,仅 0xF000 中的位,0x7000,Port_AD_PORT_EN,bit12/13/14 对应 IA/IB/IC。bit15 是接口 IN 位，HVAC 图定义备用；原编码保留。bit0..11 为 0。经 Port_ADProtect_EN 写硬件。,561,40562,0x60000462,0x66000462
@@ -91,7 +91,7 @@
 遥测,0x0516,301 原始开入,S301_DIN,R,BITS,1,—,1,16 位,,g_chb_dab_status.switch_din_raw,DI1…16 对应 bit0…15。仅反馈开启时有效。,1302,41303,0x60000A2C,0x66000A2C
 遥测,0x0517,301 开出命令字,S301_DOUT,R,BITS,1,—,1,16 位,,Port_DOUT.SwitchINOUT16,bit0 QF1 合脉冲，bit1 QF1 分脉冲，bit2 KT1 保持，bit3 AC 运行指示，bit4 AC 故障指示。只代表输出命令。 QF1 命令脉冲可能短于画面轮询周期。,1303,41304,0x60000A2E,0x66000A2E
 遥测,0x0518,当前状态已过时间,STATE_ELAPSED,R,U32,2,10 ms,1,0…4294967295,,tick_10ms − s_state_enter_tick,拟按已有状态进入时间发布，进入下一状态重新计时。,1304,41305,0x60000A30,0x66000A30
-遥测,0x051A,预充连续达标时间,PRECHARGE_STABLE,R,U16,1,10 ms,1,0…65535,,ChbDabControl.c / s_precharge_stable_count,预充时生效，条件失效从 0 计。拟增加现有计数只读镜像。,1306,41307,0x60000A34,0x66000A34
+遥测,0x051A,预充连续达标时间,PRECHARGE_STABLE,R,U16,1,10 ms,1,0…65535,,ChbDabControl.c / s_precharge_stable_count,经电阻预充和 KT1 合位后分别累计，条件失效从 0 计。,1306,41307,0x60000A34,0x66000A34
 遥测,0x051B,PLL 连续确认时间,PLL_STABLE,R,U16,1,10 ms,1,0…65535,,ChbDabControl.c / s_pll_lock_10ms_count,等待 PLL 时生效。拟发布现有确认计数。,1307,41308,0x60000A36,0x66000A36
 遥测,0x051C,开关反馈连续相符,SW_STABLE,R,U16,1,10 ms,1,0…65535,,g_chb_dab_status.switch_stable_count,反馈功能开启时有效，达到确认拍数后停止增加。,1308,41309,0x60000A38,0x66000A38
 遥测,0x051D,开关反馈连续不符,SW_MISMATCH,R,U16,1,10 ms,1,0…65535,,g_chb_dab_status.switch_mismatch_count,反馈功能开启时有效，结合 QF1、KT1 实际触点判断。,1309,41310,0x60000A3A,0x66000A3A
@@ -100,7 +100,7 @@
 遥测,0x0520,软起已执行 TAD 数,STARTUP_TAD_COUNT,R,U32,2,TAD,1,0…4294967295,,g_chb_dab_status.startup_tad_count,固定 Id 启动斜坡已执行的拍数。,1312,41313,0x60000A40,0x66000A40
 遥测,0x0522,交流采样相配置,PHASE_CAPABILITY,R,BITS,1,—,1,0x0001、0x0007,,SST_PHASE_A_ONLY_TEST,bit0 A，bit1 B，bit2 C。默认 A 单相为 1，三相版为 7。实际 PM 及在线情况另有分相位图。,1314,41315,0x60000A44,0x66000A44
 遥测,0x0523,硬件调试功能配置,BUILD_IO_CAPABILITY,R,BITS,1,—,1,bit0…3,,SST_ENABLE_SWITCH_OUTPUT / FEEDBACK；SST_BENCH_INPUT_SIM；SST_ALLOW_REMOTE_COMMANDS,bit0 开关输出，bit1 真实反馈，bit2 模拟输入，bit3 允许远控。关闭输出或反馈时显示未启用。,1315,41316,0x60000A46,0x66000A46
-遥测,0x0524,预充条件逐项显示,PRECHARGE_READY,R,BITS,1,—,1,bit0…6,,ChbDabControl.c 本拍预充判断,bit0 开关反馈满足或按构建免检，bit1 所需 501 全在线，bit2 所需 Udc 全可用，bit3 本拍无 501 超时事件，bit4 701/403 检查允许，bit5 相均压达门限，bit6 风扇均压配置就绪。仅 PRECHARGE 有效。HMI 不消费 F2。未评估的条件显示待判。,1316,41317,0x60000A48,0x66000A48
+遥测,0x0524,预充条件逐项显示,PRECHARGE_READY,R,BITS,1,—,1,bit0…6,,ChbDabControl.c 本拍预充判断,bit0 开关反馈满足或按构建免检，bit1 所需 501 全在线，bit2 所需 Udc 全可用，bit3 本拍无 501 超时事件，bit4 701/403 检查允许，bit5 所有投入模块 Udc 均达门限，bit6 风扇均压配置就绪。预充和 KT1 旁路后复查时有效。HMI 不消费 F2。未评估的条件显示待判。,1316,41317,0x60000A48,0x66000A48
 遥测,0x0525,当前相制和模式的 PM 拓扑检查,PM_TOPOLOGY_OK,R,U16,1,—,1,0/1,,Chb_ConfigurationValid 当前拓扑判据,拟发布原拓扑判定结果。单相仅 A 非空、B/C 空；三相闭环各相非空。开环现版对此判定失败的跳闸分支已注释。,1317,41318,0x60000A4A,0x66000A4A
 遥测,0x0540,端口电压有效值 AB / AN,U_RMS_A,R,F32,2,V RMS,1,IEEE 754 单精度,,PORT_RealTime_DATA.PORT_V_A,三相为 UAB 有效值。单相为实测 AN 有效值。,1344,41345,0x60000A80,0x66000A80
 遥测,0x0542,端口电压有效值 BC,U_RMS_B,R,F32,2,V RMS,1,IEEE 754 单精度,,PORT_RealTime_DATA.PORT_V_B,三相为 UBC 有效值。单相版无此量。,1346,41347,0x60000A84,0x66000A84
@@ -117,7 +117,7 @@
 遥测,0x0558,端口有功功率,PORT_P,R,F32,2,kW,1,IEEE 754 单精度,,PORT_RealTime_DATA.PORT_P,按端口电压与端口电流现有计量方法计算并滤波。,1368,41369,0x60000AB0,0x66000AB0
 遥测,0x055A,端口无功功率,PORT_Q,R,F32,2,kvar,1,IEEE 754 单精度,,PORT_RealTime_DATA.PORT_Q,采用现有 HVAC 无功计算。单相使用 SOGI 正交量，感性滞后为正。,1370,41371,0x60000AB4,0x66000AB4
 遥测,0x055C,外环使用的模块均压,UDC_CONTROL_MEAN,R,F32,2,V,1,IEEE 754 单精度,,g_chb_dab_status.dc_voltage_average_v,单相取 A 相均压，三相取三相均压的平均。,1372,41373,0x60000AB8,0x66000AB8
-遥测,0x055E,预充使用的最低相均压,UDC_PHASE_MIN,R,F32,2,V,1,IEEE 754 单精度,,g_chb_dab_status.dc_voltage_min_v,单相取 A，三相取三相均压的最小值。单台最低模块电压另需查看模块样本。,1374,41375,0x60000ABC,0x66000ABC
+遥测,0x055E,最低相均压,UDC_PHASE_MIN,R,F32,2,V,1,IEEE 754 单精度,,g_chb_dab_status.dc_voltage_min_v,单相取 A，三相取三相均压的最小值。单台最低模块电压另需查看模块样本。,1374,41375,0x60000ABC,0x66000ABC
 遥测,0x0560,PLL 估计频率,PLL_FREQ,R,F32,2,Hz,1,IEEE 754 单精度,,g_chb_dab_status.pll_frequency_hz,配合 PLL 锁定位解释，未锁定时为估计值。,1376,41377,0x60000AC0,0x66000AC0
 遥测,0x0562,当前 Id 给定,ID_REF,R,F32,2,A,1,IEEE 754 单精度,,g_chb_dab_status.id_reference_a,闭环电流控制 d 轴峰值标度。软起阶段反映斜坡。,1378,41379,0x60000AC4,0x66000AC4
 遥测,0x0564,当前 Id 反馈,ID_FB,R,F32,2,A,1,IEEE 754 单精度,,g_chb_dab_status.id_feedback_a,闭环电流控制 d 轴峰值标度。,1380,41381,0x60000AC8,0x66000AC8

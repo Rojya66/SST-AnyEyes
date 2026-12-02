@@ -331,7 +331,7 @@ static void enter_running(unsigned short strategy) {
         if(g_chb_dab_status.state != previous) {
             assert(g_chb_dab_status.state == previous + 1U);
             if(previous == CHB_STATE_PRECHARGE)
-                assert(g_chb_dab_status.tick_10ms - stage_tick == 1UL);
+                assert(g_chb_dab_status.tick_10ms - stage_tick == g_chb_dab_params.precharge_stable_10ms);
             if(previous == CHB_STATE_KT1_SETTLE)
                 assert(g_chb_dab_status.tick_10ms - stage_tick ==
                        g_chb_dab_params.kt1_settle_10ms + g_chb_dab_params.precharge_stable_10ms);
@@ -453,12 +453,15 @@ static void test_protection(void) {
 /* Verify low DC/precharge and absent grid/PLL timeout paths without forcing state. */
 static void test_timeouts(void) {
     unsigned int n; /* Sample count until fault or scenario upper bound. */
+    unsigned int limit;
     setup(CHB_STARTUP_SOURCE_COMPATIBLE);
     g_chb_dab_params.precharge_timeout_10ms = 3U;
+    g_sst_bench_inputs.dc_a_v = g_sst_bench_inputs.dc_b_v =
+        g_sst_bench_inputs.dc_c_v = 200.0F;
     g_chb_dab_command.run_enable = 1U;
     for(n = 0U; n < 500U; ++n) step();
     assert(g_chb_dab_status.fault_code == CHB_FAULT_PRECHARGE_TIMEOUT);
-    assert(g_chb_dab_status.dc_voltage_min_v == 300.0F);
+    assert(g_chb_dab_status.dc_voltage_min_v == 200.0F);
     assert(!fake_ac_pwm && !fake_dab_pwm);
     setup(CHB_STARTUP_SOURCE_COMPATIBLE);
     g_sst_bench_inputs.dc_a_v = g_sst_bench_inputs.dc_b_v =
@@ -466,15 +469,17 @@ static void test_timeouts(void) {
     g_sst_bench_inputs.grid_peak_v = 0.0F;
     g_chb_dab_params.pll_timeout_10ms = 3U;
     g_chb_dab_command.run_enable = 1U;
-    for(n = 0U; n < 5000U; ++n) {
+    limit = 100U * (2U * g_chb_dab_params.precharge_stable_10ms +
+                   g_chb_dab_params.kt1_settle_10ms + g_chb_dab_params.pll_timeout_10ms + 2U);
+    for(n = 0U; n < limit; ++n) {
         step();
         if(g_chb_dab_status.state == CHB_STATE_FAULT) break;
     }
-    assert(n < 5000U);
+    assert(n < limit);
     assert(g_chb_dab_status.fault_code == CHB_FAULT_PLL_TIMEOUT);
     assert(g_chb_dab_status.pll_locked == 0U);
     assert(!fake_ac_pwm && !fake_dab_pwm);
-    puts("PASS timeouts: unchanged 300 V fails precharge; zero grid fails PLL after bypass");
+    puts("PASS timeouts: 200 V fails precharge; zero grid fails PLL after bypass");
 }
 
 /* Frequency and initial phase differ from the control PLL, proving true capture. */

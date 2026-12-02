@@ -39,6 +39,7 @@ static void fixture(unsigned short mode)
     memset(&PortRunFLAG, 0, sizeof(PortRunFLAG));
     Port_RealFault.PORT_FAULT16 = 0U;
     fake_ac_pwm = fake_dab_pwm = 0U;
+    set_all_unit_voltages(400.0F);
     disable_calls = enable_calls = io_calls = state_calls = reset_calls = 0U;
     interrupt_disable_calls = interrupt_restore_calls = 0U;
     fake_interrupt_enabled = 1U;

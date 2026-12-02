@@ -41,6 +41,7 @@ static FAKE_FPGA FPGA_Interface[16];
 #define Input_A_PluginUnit_8 8
 #define Input_B_PluginUnit_12 12
 #define Input_C_PluginUnit_16 16
+#define ModuleIndex_DCbus_Volt 1U
 #define PortStatusNum_Standby 0x06U
 #define PortStatusNum_Start 0x10U
 #define PortStatusNum_Start_Kt1Closed 0x14U
@@ -75,6 +76,25 @@ static unsigned short fake_unit_link[16] = {
     [8] = 0xFFFFU, [11] = 0xFFFFU, [12] = 0xFFFFU
 };
 static unsigned short fake_unit_loss[16];
+static float fake_unit_udc[16][8];
+
+static void set_all_unit_voltages(float voltage)
+{
+    unsigned int plugin, channel;
+
+    for (plugin = 0U; plugin < 16U; ++plugin)
+        for (channel = 0U; channel < 8U; ++channel)
+            fake_unit_udc[plugin][channel] = voltage;
+}
+
+static float Module_AD_Sample(unsigned char plugin, unsigned char channel,
+                              unsigned char sample, unsigned char latch)
+{
+    assert(plugin >= 2U && plugin < 18U);
+    assert(channel >= 1U && channel <= 8U);
+    assert(sample == ModuleIndex_DCbus_Volt && latch == 0U);
+    return fake_unit_udc[plugin - 2U][channel - 1U];
+}
 static struct {
     unsigned short supported, generation, off_count, on_count;
     unsigned short reply_generation, confirmed, rejected;
@@ -394,6 +414,7 @@ static void setup(unsigned short mode) {
     fake_interrupt_enabled = 1U;
     fake_ac_pwm = fake_dab_pwm = 0;
     fake_fo_phases = 7U;
+    set_all_unit_voltages(400.0F);
     memset(FPGA_Interface, 0, sizeof(FPGA_Interface));
     memset(&Port_DOUT, 0, sizeof(Port_DOUT));
     memset(&PortRunFLAG, 0, sizeof(PortRunFLAG));
@@ -521,6 +542,7 @@ int main(void) {
 
     setup(CHB_AC_MODE_CLOSED_LOOP); g_chb_dab_params.precharge_timeout_10ms = 3U;
     SVG_Udc_A_Ave = SVG_Udc_B_Ave = SVG_Udc_C_Ave = 0.0F;
+    set_all_unit_voltages(0.0F);
     g_chb_dab_command.run_enable = 1U;
     for(n = 1; n <= 500UL; ++n) step(n, 0.0F, 0.0F);
     assert(g_chb_dab_status.fault_code == CHB_FAULT_PRECHARGE_TIMEOUT);

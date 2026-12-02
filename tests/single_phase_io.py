@@ -194,17 +194,17 @@ static void check_sample(void) {
         short *ad = latch ? FPGA_Interface[0].AD_LATCH : FPGA_Interface[0].AD;
         ad[3] = (short)(1000 - (short)(500 * i));
         ad[4] = 77;
-        ad[6] = raw_a[i];
-        ad[7] = raw_b[i];
+        ad[0] = raw_a[i];
+        ad[1] = raw_b[i];
         /* Cover board 1 priority, board 2 selection, raw bit7, and no-mask fallback. */
         HA_PM_A1 = HA_PM_B1 = pm1[i];
         HA_PM_A2 = HA_PM_B2 = pm2[i];
-        output_a = previous_a * 0.9567F + output_a * 0.04328F;
-        output_b = previous_b * 0.9567F + output_b * 0.04328F;
+        output_a = (float)(previous_a * 0.9567) + (float)(output_a * 0.04328);
+        output_b = (float)(previous_b * 0.9567) + (float)(output_b * 0.04328);
 #if SST_PHASE_A_ONLY_TEST
         /* Current A-only hardware uses the temporary Hall sensor calibration.
          * Its direct V/count scale deliberately does not apply HA_PT_Ratio. */
-        previous_a = 0.0305185F * (float)raw_a[i];
+        previous_a = (float)(0.298 * raw_a[i]);
 #else
         previous_a = (0.0079785F * (float)raw_a[i] + 0.15957F) * HA_PT_Ratio;
 #endif

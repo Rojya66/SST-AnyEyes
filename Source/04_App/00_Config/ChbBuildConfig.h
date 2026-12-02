@@ -36,10 +36,6 @@
 /* 1以DI6/DI7/DI8实际反馈推进预充；0仅供无开关反馈的台架测试。 */
 #define SST_ENABLE_SWITCH_FEEDBACK 1U
 #endif
-#ifndef CHB_PRECHARGE_KT1_DELAY_10MS
-/* QF1 确认合位至 KT1 旁路的等待时间，单位 10 ms。 */
-#define CHB_PRECHARGE_KT1_DELAY_10MS 200U
-#endif
 /* SST_SWITCH_FEEDBACK_STABLE_10MS：反馈连续确认默认拍数，3拍=30ms。 */
 #define SST_SWITCH_FEEDBACK_STABLE_10MS 3U
 /* SST_SWITCH_ACTION_TIMEOUT_10MS：开关动作默认最大等待时间，100拍=1s。 */
