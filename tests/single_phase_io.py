@@ -137,7 +137,7 @@ def c_source(project: Path, phase_a_only: bool) -> str:
     selected = "1" if phase_a_only else "0"
     parts = [PREFIX.replace("__PM_CTL_TYPE__", pm_type.group(0)),
              f"#define HVAC_online 1\n#define SST_BENCH_INPUT_SIM 0\n#define SST_PHASE_A_ONLY_TEST {selected}\n"
-             '#include "ChbBuildConfig.h"\n']
+             '#include "ChbBuildConfig.h"\n#include "SstUnitLayout.h"\n']
     parts.append(extract_function(adc, "HVAC_RealTimeParameter"))
     parts.append(extract_function(adc, "Port_AD_Sample"))
     measurement = (project / "Source/04_App/02_Measurement/MeasurementService.c").read_text(encoding="utf-8-sig")
@@ -175,6 +175,8 @@ static void check_current_direction(void) {
 static void check_sample(void) {
     const short raw_a[] = {10000, 10000, -20000, 3000, -1000, 15000};
     const short raw_b[] = {-3000, 23000, -10000, 7000, 1000, -20000};
+    const ushort pm1[] = {0x80U, 0U, 1U, 1U, 0U, 0U};
+    const ushort pm2[] = {1U, 1U, 0U, 1U, 0x80U, 0U};
     float previous_a = 0.0F, previous_b = 0.0F;
     float output_a = 0.0F, output_b = 0.0F;
     memset(FPGA_Interface, 0, sizeof(FPGA_Interface));
@@ -186,6 +188,7 @@ static void check_sample(void) {
     FPGA_Interface[Com_A1_PluginUnit_5 - 2].Avg_IG = 25;
     FPGA_Interface[Com_A2_PluginUnit_6 - 2].Avg_IG = -37;
     FPGA_Interface[Com_B1_PluginUnit_9 - 2].Avg_IG = 99;
+    FPGA_Interface[Com_B2_PluginUnit_10 - 2].Avg_IG = -48;
     for (unsigned i = 0U; i < 6U; ++i) {
         const unsigned char latch = (unsigned char)(i % 2U);
         short *ad = latch ? FPGA_Interface[0].AD_LATCH : FPGA_Interface[0].AD;
@@ -193,10 +196,9 @@ static void check_sample(void) {
         ad[4] = 77;
         ad[6] = raw_a[i];
         ad[7] = raw_b[i];
-        /* Cover A1 priority, A2 selection, and the unchanged no-mask fallback. */
-        HA_PM_A1 = i % 3U == 1U ? 0U : 1U;
-        HA_PM_A2 = i % 3U == 2U ? 0U : 1U;
-        if (i == 5U) HA_PM_A1 = 0U;
+        /* Cover board 1 priority, board 2 selection, raw bit7, and no-mask fallback. */
+        HA_PM_A1 = HA_PM_B1 = pm1[i];
+        HA_PM_A2 = HA_PM_B2 = pm2[i];
         output_a = previous_a * 0.9567F + output_a * 0.04328F;
         output_b = previous_b * 0.9567F + output_b * 0.04328F;
 #if SST_PHASE_A_ONLY_TEST
@@ -228,7 +230,7 @@ static void check_sample(void) {
             assert(fabsf(HA_Port_Volt_BC) < 1e-6F && fabsf(HA_Port_Volt_CA) < 1e-6F);
         }
 #else
-        assert(fabsf(HA_Port_Current_B - 9.9F) < 1e-5F);
+        assert(fabsf(HA_Port_Current_B - ((HA_PM_B1 == 0U && HA_PM_B2 != 0U) ? -4.8F : 9.9F)) < 1e-5F);
         assert(fabsf(HA_Port_Volt_A - (2.0F * output_a + output_b) / 3.0F) < 1e-4F);
         assert(fabsf(HA_Port_Volt_B - (output_b - output_a) / 3.0F) < 1e-4F);
         assert(fabsf(HA_Port_Volt_C + (2.0F * output_b + output_a) / 3.0F) < 1e-4F);
@@ -368,6 +370,7 @@ def run(project: Path, compiler: str, phase_a_only: bool) -> None:
         command = [compiler, "-std=c99", "-O0", "-Wall", "-Wextra", "-Werror",
                    "-Wno-unused-variable", "-Wno-unused-function",
                    "-I", str(project / "Source/04_App/00_Config"),
+                   "-I", str(project / "Source/03_System/00_Board"),
                    str(source), "-lm", "-o", str(binary)]
         result = subprocess.run(command, capture_output=True, text=True)
         if result.returncode:

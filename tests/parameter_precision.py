@@ -13,20 +13,19 @@ static float GetValue(const SST_PARAMETER *p) {
 }
 int main(void) {
  float original[42]; uint16_t encoded[42],value; unsigned i,changed=0;
- static const unsigned commandIndices[5]={2,4,5,6,7};
  assert(sizeof(parameters)/sizeof(parameters[0])==37);
  g_chb_dab_status.state=CHB_STATE_STOPPED;
  g_chb_dab_status.ac_pwm_enabled=g_chb_dab_status.dab_pwm_enabled=0;
  g_chb_dab_command.run_enable=g_chb_dab_command.dab_enable=0;
  for(i=0;i<42;++i) {
-  const SST_PARAMETER *p=i<37?&parameters[i]:&commands[commandIndices[i-37]];
+  const SST_PARAMETER *p=SnapshotEntry((uint16_t)i,SST_VOLTAGE_KP_EXTENDED_ENCODING);
   float raw=GetValue(p)*p->scale;
   assert(isfinite(raw));
   assert(raw>=(float)p->minimum-0.5F && raw<=(float)p->maximum+0.5F);
   original[i]=GetValue(p);encoded[i]=ReadEntry(p);
   if(i<37) {
    assert(SstParams_Read((uint16_t)(1+i/34),(uint16_t)(i%34),&value)==SST_PARAM_OK);
-   assert(value==encoded[i]);
+   assert(value==ReadEntry(&parameters[i]));
   }
  }
  assert(SstParams_Write(29,0,0xA55A)==SST_PARAM_OK);
@@ -42,7 +41,7 @@ int main(void) {
  assert(SstParams_Write(29,1,0xA55A)==SST_PARAM_OK);
  assert(!g_chb_dab_command.run_enable && !g_chb_dab_command.dab_enable);
  for(i=0;i<42;++i) {
-  const SST_PARAMETER *p=i<37?&parameters[i]:&commands[commandIndices[i-37]];
+  const SST_PARAMETER *p=SnapshotEntry((uint16_t)i,SST_VOLTAGE_KP_EXTENDED_ENCODING);
   float restored=GetValue(p),error=fabsf(restored-original[i]);
   assert(ReadEntry(p)==encoded[i]);
   assert(error<=0.5001F/p->scale+fabsf(original[i])*0.0000002F);
@@ -51,7 +50,7 @@ int main(void) {
  }
  /* A second load is stable; rounding does not accumulate. */
  assert(SstParams_Write(29,1,0xA55A)==SST_PARAM_OK);
- for(i=0;i<37;++i) assert(ReadEntry(&parameters[i])==encoded[i]);
+ for(i=0;i<37;++i) assert(SstParameterTable_SnapshotRead((uint16_t)i,SST_VOLTAGE_KP_EXTENDED_ENCODING)==encoded[i]);
  g_chb_dab_command.dab_enable=1;
  assert(SstParams_Write(29,0,0xA55A)==SST_PARAM_BUSY);
  assert(SstParams_Write(1,24,1000)==SST_PARAM_BUSY);

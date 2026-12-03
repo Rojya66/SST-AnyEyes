@@ -3,6 +3,7 @@
 // FUNCTION: 把EEPROM接线参数明确连接到501/701/主控的真实变量及FPGA写接口。
 //###########################################################################
 #include "SstHardwareParameters.h"
+#include "SstUnitLayout.h"
 #include "ControlData.h"
 #include "ProtectionData.h"
 #include "PortStatusData.h"
@@ -53,10 +54,11 @@ uint16_t SstHardwareParameters_Validate(const uint16_t *words)
 
 uint16_t SstHardwareParameters_ValidateAt(const uint16_t *words, uint16_t *error_index)
 {
-    /* 按接线限制到物理14路：701低14位，501每相两组分别低8位/低6位。 */
+    /* 701 保留两个 501 字节对应的 16 个物理口，每块 501 允许低 8 位。 */
     static const uint16_t allowed[SST_HARDWARE_PARAMETER_WORDS] = {
-        0x0003U, 0xF000U, 0x3FFFU, 0x3FFFU, 0x3FFFU, 0xFFFFU,
-        0x00FFU, 0x003FU, 0x00FFU, 0x003FU, 0x00FFU, 0x003FU,
+        0x0003U, 0xF000U, 0xFFFFU, 0xFFFFU, 0xFFFFU, 0xFFFFU,
+        SST_UNIT_BOARD_PM_MASK, SST_UNIT_BOARD_PM_MASK, SST_UNIT_BOARD_PM_MASK,
+        SST_UNIT_BOARD_PM_MASK, SST_UNIT_BOARD_PM_MASK, SST_UNIT_BOARD_PM_MASK,
         0x000FU, 0x0003U, 0x0003U, 0x0003U
     };
     uint16_t i;

@@ -11,8 +11,8 @@ import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
 from uuid import uuid4
 
-from protocol import (PARAMETER_COUNT, PARAMETER_START, VERSION_LABEL, ModbusTcp, Panel,
-                      ProtocolError, SnapshotChanged, load_points)
+from protocol import (PARAMETER_COUNT, PARAMETER_START, UNIT_SCREEN_BITS, UNIT_SCREEN_MASK,
+                      VERSION_LABEL, ModbusTcp, Panel, ProtocolError, SnapshotChanged, load_points)
 
 
 PHASES = "ABC"
@@ -38,7 +38,9 @@ def read_fault_names():
 
 
 def bitmap_modules(mask):
-    return "、".join(str(n + 1) for n in range(14) if mask & (1 << n)) or "—"
+    modules = [str(unit) for unit, bit in enumerate(UNIT_SCREEN_BITS, 1) if mask & bit]
+    modules.extend(f"501-{group} 第8口" for group, bit in ((1, 0x0080), (2, 0x8000)) if mask & bit)
+    return "、".join(modules) or "—"
 
 
 def enum_name(value, choices):
@@ -485,9 +487,8 @@ class App:
         self.module_info.set(f"{letter} 相 · 已采用 0x{applied:04X} · 有效采样 0x{valid:04X} · 所选最高温 {recent} °C"
                              if permitted else f"{letter} 相未参与当前构建")
         data = []
-        for i in range(14):
-            bit = 1 << i
-            slot = f"{letter}{i + 1:02}"
+        for unit, bit in enumerate(UNIT_SCREEN_BITS, 1):
+            slot = f"{letter}{unit:02}"
             values = [self.points[f"{slot}_{field}"].format(words) if valid & bit else "—"
                       for field in ("UDC", "IR", "IG", "TEMP")]
             data.append((slot, "是" if enabled & bit else "—", "在线" if online & bit else "—",
@@ -581,7 +582,7 @@ class App:
                 seq = r[13] | (r[14] << 16)
                 seconds = (r[11] | (r[12] << 16)) / 100
                 fo = " / ".join(f"{phase} 相 UNIT {bitmap_modules(mask)}"
-                                for phase, mask in zip(PHASES, r[7:10]) if mask & 0x3FFF) or "未记录"
+                                for phase, mask in zip(PHASES, r[7:10]) if mask) or "未记录"
                 lost = "/".join(f"{v:04X}" for v in r[15:18]) if r[2] in (1, 8) else "未判定"
                 data.append((seq, f"{seconds:.2f}", r[0], self.faults.get(r[0], "设备报码"),
                              r[2], f"{r[6]:04X}", fo, lost))
@@ -601,17 +602,17 @@ class App:
         try:
             numbers = tuple(int(entry.get(), 16 if entry.get().lower().startswith("0x") else 10)
                             for entry in self.mask_fields)
-            if any(not 0 <= n <= 0x3FFF for n in numbers):
+            if any(n & ~UNIT_SCREEN_MASK for n in numbers):
                 raise ValueError
         except ValueError:
-            self.feedback.set("A、B、C 观察点请填 0x0000–0x3FFF 或十进制数")
+            self.feedback.set(f"A、B、C 观察掩码仅允许 0x{UNIT_SCREEN_MASK:04X} 内的位")
             return
         self.control(13, "设置观察掩码", numbers)
 
     def select_all_modules(self):
         if not self.latest:
             return
-        values = tuple(self.value("PM_ACTIVE_" + phase) for phase in PHASES)
+        values = tuple(self.value("PM_ACTIVE_" + phase) & UNIT_SCREEN_MASK for phase in PHASES)
         for entry, value in zip(self.mask_fields, values):
             entry.delete(0, "end")
             entry.insert(0, f"0x{value:04X}")

@@ -20,10 +20,10 @@ void DpramDefaults_InitializeRegulation(void)
 
     PORT_Regulate_DATA_Buf.DPRAM_RemRegulate.AD_PROT_EN.AD_PORT_EN16 = 0x7000;
 
-    /* 整机接线1~14支持FO，实际使能由各相PM位图收窄。 */
-    PORT_Regulate_DATA_Buf.DPRAM_RemRegulate.FO_1_EN.FO_EN16 = 0x3FFF;
-    PORT_Regulate_DATA_Buf.DPRAM_RemRegulate.FO_2_EN.FO_EN16 = 0x3FFF;
-    PORT_Regulate_DATA_Buf.DPRAM_RemRegulate.FO_3_EN.FO_EN16 = 0x3FFF;
+    /* 701 两组八口均可受保护，实际使能由各相物理 PM 位图收窄。 */
+    PORT_Regulate_DATA_Buf.DPRAM_RemRegulate.FO_1_EN.FO_EN16 = 0xFFFF;
+    PORT_Regulate_DATA_Buf.DPRAM_RemRegulate.FO_2_EN.FO_EN16 = 0xFFFF;
+    PORT_Regulate_DATA_Buf.DPRAM_RemRegulate.FO_3_EN.FO_EN16 = 0xFFFF;
 
     PORT_Regulate_DATA_Buf.DPRAM_RemRegulate.FB_EN.FB_EN16 = 0x4441;
 

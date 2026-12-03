@@ -14,6 +14,7 @@
 #include "SstDpramV2Parameter.h"
 #include "SstDpramV2Telemetry.h"
 #include "SstParameterStore.h"
+#include "SstUnitLayout.h"
 #include "hw_types.h"
 
 /* 最后两字是硬件邮箱，不放进普通数据区。 */
@@ -35,7 +36,8 @@ enum
 
 enum
 {
-    PARAMETER_APPLY = 1, PARAMETER_SAVE, PARAMETER_LOAD, PARAMETER_READ
+    PARAMETER_SAVE = 2, PARAMETER_LOAD, PARAMETER_READ,
+    PARAMETER_APPLY = SST_DPRAM_V2_WIRE_VERSION
 };
 
 static uint16_t s_observation[3];
@@ -72,7 +74,7 @@ static uint16_t SetObservation(const uint16_t *mask)
     uint16_t phase;
     for (phase = 0U; phase < 3U; ++phase)
     {
-        if ((mask[phase] & (uint16_t)~SST_DPRAM_V2_PHASE_MASK) != 0U)
+        if ((mask[phase] & (uint16_t)~SST_UNIT_SCREEN_PM_MASK) != 0U)
             return SST_PARAM_RANGE;
     }
     for (phase = 0U; phase < 3U; ++phase)
@@ -183,6 +185,8 @@ static uint16_t ProcessParameter(void)
     DPRAM_WORD(SST_DPRAM_V2_PARAMETER_BUSY) = 1U;
     if (op == PARAMETER_READ)
         result = SST_PARAM_OK;
+    else if (op != PARAMETER_APPLY && op != PARAMETER_SAVE && op != PARAMETER_LOAD)
+        result = SST_DPRAM_V2_UNSUPPORTED; /* 旧屏的应用操作 1 不允许写入新布局。 */
     else if (SST_ALLOW_REMOTE_COMMANDS == 0U)
         result = SST_PARAM_DENIED;
     else if (op == PARAMETER_APPLY)
@@ -193,10 +197,8 @@ static uint16_t ProcessParameter(void)
             words[i] = DPRAM_WORD(SST_DPRAM_V2_PARAMETER_BASE + i);
         result = SstDpramV2Parameter_Apply(words, &error_addr);
     }
-    else if (op == PARAMETER_SAVE || op == PARAMETER_LOAD)
-        result = SstDpramV2Parameter_Store(op == PARAMETER_LOAD, &error_addr);
     else
-        result = SST_DPRAM_V2_UNSUPPORTED;
+        result = SstDpramV2Parameter_Store(op == PARAMETER_LOAD, &error_addr);
 
     if (op == PARAMETER_SAVE && result == SST_PARAM_OK)
     {
@@ -220,12 +222,15 @@ void SstDpramHost_Initialize(void)
 #if SST_ENABLE_DPRAM
     uint16_t addr;
     s_control_count = s_parameter_count = s_save_pending = s_switch_permission = 0U;
-    s_observation[0] = (HA_PM_A1 | (HA_PM_A2 << 8U)) & SST_DPRAM_V2_PHASE_MASK;
+    s_observation[0] = ((HA_PM_A1 & SST_UNIT_BOARD_PM_MASK) | (HA_PM_A2 << SST_UNIT_BOARD_CHANNELS)) &
+                       SST_UNIT_SCREEN_PM_MASK;
 #if SST_PHASE_A_ONLY_TEST
     s_observation[1] = s_observation[2] = 0U;
 #else
-    s_observation[1] = (HA_PM_B1 | (HA_PM_B2 << 8U)) & SST_DPRAM_V2_PHASE_MASK;
-    s_observation[2] = (HA_PM_C1 | (HA_PM_C2 << 8U)) & SST_DPRAM_V2_PHASE_MASK;
+    s_observation[1] = ((HA_PM_B1 & SST_UNIT_BOARD_PM_MASK) | (HA_PM_B2 << SST_UNIT_BOARD_CHANNELS)) &
+                       SST_UNIT_SCREEN_PM_MASK;
+    s_observation[2] = ((HA_PM_C1 & SST_UNIT_BOARD_PM_MASK) | (HA_PM_C2 << SST_UNIT_BOARD_CHANNELS)) &
+                       SST_UNIT_SCREEN_PM_MASK;
 #endif
     for (addr = SST_DPRAM_V2_CONTROL; addr < SST_DPRAM_V2_CONTROL + SST_DPRAM_V2_CONTROL_WORDS; ++addr)
         DPRAM_WORD(addr) = 0U;
@@ -237,7 +242,7 @@ void SstDpramHost_Initialize(void)
     SstDpramV2Telemetry_Init();
     /* 先应答上次复位遗留的左邮箱，再发布本次启动签名。 */
     (void)HWREGH(DPRAM_Maibox_Left);
-    DPRAM_WORD(SST_DPRAM_V2_VERSION) = 0x0201U;
+    DPRAM_WORD(SST_DPRAM_V2_VERSION) = SST_DPRAM_V2_WIRE_VERSION;
     DPRAM_WORD(SST_DPRAM_V2_SIGNATURE) = 0x5353U;
     HWREGH(DPRAM_Maibox_Right) = WriteBlock_remRegulate;
 #endif

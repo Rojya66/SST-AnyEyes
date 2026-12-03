@@ -25,10 +25,17 @@ def source_changes(path):
 
 
 def main():
-    unchanged = ['Source/04_App/02_Measurement/ADC_Sample.C',
-                 'Source/04_App/08_Fault/ProtectionConfig.h']
-    for path in unchanged:
-        assert (ROOT / path).read_bytes() == baseline(path), path
+    path = 'Source/04_App/08_Fault/ProtectionConfig.h'
+    assert (ROOT / path).read_bytes() == baseline(path), path
+    path = 'Source/04_App/02_Measurement/ADC_Sample.C'
+    adc = baseline(path).replace(b'#include "SstBoardConfig.h"\n',
+                                 b'#include "SstBoardConfig.h"\n#include "SstUnitLayout.h"\n', 1)
+    for group in ('A1', 'A2', 'B1', 'B2'):
+        old_mask = f'HA_PM_{group} & 0x007f'.encode()
+        new_mask = f'HA_PM_{group} & SST_UNIT_BOARD_PM_MASK'.encode()
+        assert adc.count(old_mask) == 1
+        adc = adc.replace(old_mask, new_mask, 1)
+    assert (ROOT / path).read_bytes() == adc, path
     _, isr_changes = source_changes('Source/03_System/02_ISR/Redef_Interrupt.c')
     assert isr_changes <= {('function', 'Timer2Isr')}, isr_changes
     control_preserved, changed = source_changes('Source/04_App/04_Control/ChbDabControl.c')
@@ -84,14 +91,28 @@ def main():
     assert used_words == {address for first, last in ranges for address in range(first, last + 1)}
     assert symbols['MB_LEFT'] == 0x1FFE and symbols['MB_RIGHT'] == 0x1FFF
     assert symbols['FAN_OFF_COUNT'] == 0x023D and symbols['FAN_ON_COUNT'] == 0x023E
+    metadata = {row['符号']: row for row in rows}
+    assert metadata['VERSION']['原始范围／枚举'] == '0x0202'
+    assert '0x0202' in metadata['PAR_OP']['原始范围／枚举']
+    assert '旧操作 1 返回不支持' in metadata['PAR_OP']['说明／有效条件']
     for phase_index, phase in enumerate('ABC'):
         assert symbols[f'FAN_CONFIG_CONFIRMED_{phase}'] == 0x05AD + phase_index
         assert symbols[f'FAN_CONFIG_REJECTED_{phase}'] == 0x05B0 + phase_index
     for phase_index, phase in enumerate('ABC'):
         for module in range(1, 15):
             base = 0x0600 + 56 * phase_index + 4 * (module - 1)
-            for offset, name in enumerate(('UDC', 'IR', 'IG', 'TEMP')):
-                assert symbols[f'{phase}{module:02}_{name}'] == base + offset
+            group, channel = divmod(module - 1, 7)
+            plugin = 5 + 4 * phase_index + group
+            valid_bit = channel + 8 * group
+            for offset, (name, register) in enumerate((('UDC', 'DC'), ('IR', 'IR'),
+                                                        ('IG', 'IG'), ('TEMP', 'TEMP'))):
+                symbol = f'{phase}{module:02}_{name}'
+                assert symbols[symbol] == base + offset
+                xa = 0x80 + 0x10 * offset + channel
+                source_field = f'501 U{plugin} XA {xa:02X} / {register}[{channel}]'
+                assert metadata[symbol]['来源／拟接入字段'] == source_field, symbol
+                assert re.search(rf'OBS_VALID_{phase} 的 bit{valid_bit}\b',
+                                 metadata[symbol]['说明／有效条件']), symbol
     for slot in range(32):
         base = 0x0810 + 18 * slot
         prefix = f'hist_{slot:02}'
@@ -99,7 +120,8 @@ def main():
         assert symbols[f'{prefix}_sequence'] == base + 13
         for offset, phase in enumerate('abc'):
             assert symbols[f'{prefix}_lost_{phase}'] == base + 15 + offset
-    print(f'PASS: {control_preserved} control entities preserved; TAD/FAULT ISR, ADC and protection unchanged; '
+    print(f'PASS: {control_preserved} control entities preserved; TAD/FAULT ISR and protection unchanged; '
+          f'ADC changes limited to four PM checks; '
           f'CCS identity, NOINIT, {len(rows)} V2 points/{len(used_words)} words and physical mailboxes')
 
 

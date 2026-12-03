@@ -331,9 +331,10 @@ static void enter_running(unsigned short strategy) {
         if(g_chb_dab_status.state != previous) {
             assert(g_chb_dab_status.state == previous + 1U);
             if(previous == CHB_STATE_PRECHARGE)
-                assert(g_chb_dab_status.tick_10ms - stage_tick == 20UL);
+                assert(g_chb_dab_status.tick_10ms - stage_tick == 1UL);
             if(previous == CHB_STATE_KT1_SETTLE)
-                assert(g_chb_dab_status.tick_10ms - stage_tick == 20UL);
+                assert(g_chb_dab_status.tick_10ms - stage_tick ==
+                       g_chb_dab_params.kt1_settle_10ms + g_chb_dab_params.precharge_stable_10ms);
             if(previous == CHB_STATE_WAIT_PLL)
                 assert(g_chb_dab_status.tick_10ms - stage_tick == 20UL);
             previous = g_chb_dab_status.state;

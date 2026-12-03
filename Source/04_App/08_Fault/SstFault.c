@@ -5,6 +5,7 @@
 #include "FaultCheck.H"
 #include "FpgaIo.h"
 #include "SstBoardConfig.h"
+#include "SstUnitLayout.h"
 
 /* Report state is owned by the main loop. The hardware reads below are diagnostic only. */
 typedef struct
@@ -152,13 +153,14 @@ static unsigned short SstFault_CaptureModuleCauses(void)
         unsigned short classified = 0U;
         unsigned short cause;
         unsigned short channel;
-        for (channel = 0U; channel < 14U; ++channel)
+        for (channel = 0U; channel < 2U * SST_UNIT_BOARD_CHANNELS; ++channel)
         {
             const unsigned short mask = (unsigned short)(1U << channel);
             if ((s_module_evidence.fo[phase] & mask) != 0U)
             {
-                const unsigned char plugin = communication_plugins[phase][channel / 8U];
-                const unsigned short status = Module_StatusRead(plugin, (unsigned char)(channel % 8U), 0U);
+                const unsigned char plugin = communication_plugins[phase][channel / SST_UNIT_BOARD_CHANNELS];
+                const unsigned short status = Module_StatusRead(plugin,
+                    (unsigned char)(channel % SST_UNIT_BOARD_CHANNELS), 0U);
                 /* 501 zero-extends the 14-bit payload in STATUS. */
                 if ((status & 0xC000U) == 0U)
                 {

@@ -2,6 +2,9 @@
 #define SST_PARAMETER_TABLE_H
 #include "SstParamTypes.h"
 
+#define SST_VOLTAGE_KP_LEGACY_ENCODING 0U   /* 有符号原码 / 100000。 */
+#define SST_VOLTAGE_KP_EXTENDED_ENCODING 1U /* V2 屏幕和 EEPROM v7：有符号原码 / 10000。 */
+
 /*==================================================================
  * 函数功能: 已整体校验后，只写入线上编码发生变化的参数
  * 输入参数: snapshot：通过SnapshotValidate的42字镜像
@@ -9,7 +12,7 @@
  * 返回值: 无
  * 执行说明: 后台完全停机调用；负PI由WriteEntry按int16解释，保留符号。
  *================================================================*/
-void SstParameterTable_SnapshotApplyChanged(const uint16_t *snapshot);
+void SstParameterTable_SnapshotApplyChanged(const uint16_t *snapshot, uint16_t kp_encoding);
 
 #ifdef __cplusplus
 extern "C"
@@ -61,7 +64,7 @@ extern "C"
  * 返回值: 16位线上编码；越界返回0
  * 执行说明: 主循环调用；不在 FPGA 10 kHz ISR 内运行。
  *================================================================*/
-    uint16_t SstParameterTable_SnapshotRead(uint16_t index);
+    uint16_t SstParameterTable_SnapshotRead(uint16_t index, uint16_t kp_encoding);
 
     /*==================================================================
  * 函数功能: 整体校验42字镜像，不修改任何活动成员
@@ -83,7 +86,7 @@ extern "C"
  * 返回值: 无
  * 执行说明: 主循环调用；不在 FPGA 10 kHz ISR 内运行。
  *================================================================*/
-    void SstParameterTable_SnapshotApply(const uint16_t *snapshot);
+    void SstParameterTable_SnapshotApply(const uint16_t *snapshot, uint16_t kp_encoding);
 
 #ifdef __cplusplus
 }

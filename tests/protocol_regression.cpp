@@ -67,7 +67,9 @@ float HA_Port_Volt_A=1.25F,HA_Port_Volt_B=2,HA_Port_Volt_C=3;
 float HA_Port_Current_A=-4,HA_Port_Current_B=5,HA_Port_Current_C=6;
 HOST_PORT_REALTIME PORT_RealTime_DATA = { 1.25F };
 unsigned short Port_State=7;
-uint32_t SstBoard_GetTick1ms(void) {return (uint32_t)g_chb_dab_status.tick_10ms*10;}
+static uint32_t tickFractionMs;
+uint32_t SstBoard_GetTick1ms(void)
+{return (uint32_t)g_chb_dab_status.tick_10ms*10U+tickFractionMs;}
 unsigned short SstFault_GetCode(unsigned short i) {return i==0?29103:0;}
 unsigned short SstFault_GetActiveCount(void) {return 1;}
 unsigned short SstFault_GetHistoryCount(void) {return 1;}
@@ -184,7 +186,7 @@ static void Params(void)
   assert(eepromWrites-old<=1);
  }
  assert(SstParams_GetStorageResult()==0&&eepromWrites==149);
- assert(eeprom[6*64+2]==5&&eeprom[6*64+3]==148);
+ assert(eeprom[6*64+2]==7&&eeprom[6*64+3]==148);
  const uint16_t differentCommands[5]={0,1000,5000,6800,100};
  for(int i=0;i<5;++i) assert(SstParams_Write(0,commandIndices[i],differentCommands[i])==0);
  assert(SstParams_Write(1,24,0)==0);

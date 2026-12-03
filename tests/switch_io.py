@@ -62,6 +62,8 @@ def main():
 static struct { unsigned short FaultTypeFLAG16; } FaultTypeFLAG;
 static unsigned short fake_din;
 static unsigned int din_reads;
+static uint16_t fake_switch_permission;
+uint16_t SstDpramV2_SwitchPermission(void) { return fake_switch_permission; }
 static unsigned short Port_DINRead(unsigned char latch)
 {
     assert(latch == 0U);

@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "Source/04_App"
 
 TEST = r'''
+#include <math.h>
 #include "SstParameterTable.h"
 #include "SstParameterStore.h"
 #include "SstDpramV2Parameter.h"
@@ -25,7 +26,7 @@ static void ImagePut(uint8_t *image,unsigned offset,uint16_t value)
 {image[offset]=(uint8_t)value;image[offset+1]=(uint8_t)(value>>8);}
 static void BuildImage(unsigned version,const uint16_t *snapshot)
 {
- static const unsigned version_words[]={0,42,50,66,68,70};
+ static const unsigned version_words[]={0,42,50,66,68,70,70};
  uint8_t *image=eeprom+6*64;
  unsigned words=version_words[version],length=8+2*words;
  memset(image,0,148);image[0]=0x53;image[1]=0x54;image[2]=(uint8_t)version;image[3]=(uint8_t)length;
@@ -49,11 +50,13 @@ static void FinishSave(void)
 }
 int main(void)
 {
- uint16_t saved[70],liveLegacy[8],liveHardware[16];
+ uint16_t saved[70],liveLegacy[8],liveHardware[16],migratedHardware[16];
  Stopped();memset(eeprom,0xFF,sizeof(eeprom));
- for(unsigned i=0;i<42;++i)saved[i]=SstParameterTable_SnapshotRead((uint16_t)i);
+ for(unsigned i=0;i<42;++i)
+  saved[i]=SstParameterTable_SnapshotRead((uint16_t)i,SST_VOLTAGE_KP_LEGACY_ENCODING);
  for(unsigned i=0;i<8;++i)saved[42+i]=SstLegacyParameters_Read((uint16_t)i);
  SstHardwareParameters_Read(saved+50);
+ saved[15]=(uint16_t)(int16_t)-12347; /* Exact v1–v6 value is -0.12347, which the new screen rounds to -0.1235. */
  saved[66]=7U;saved[67]=140U;
  saved[68]=181U;saved[69]=247U;
  assert(SstParameterTable_SnapshotValidate(saved)==SST_PARAM_OK);
@@ -68,7 +71,8 @@ int main(void)
  HA_H_Voltage=790.0F;g_chb_dab_protection_enable=0;
  for(unsigned i=0;i<8;++i)liveLegacy[i]=SstLegacyParameters_Read((uint16_t)i);
  assert(SstParameterStore_Request(1)==SST_PARAM_OK);
- assert(SstParameterTable_SnapshotRead(24)==saved[24]);
+ assert(SstParameterTable_SnapshotRead(24,SST_VOLTAGE_KP_LEGACY_ENCODING)==saved[24]);
+ assert(fabsf(g_chb_dab_params.voltage_kp+0.12347F)<0.0000001F);
  for(unsigned i=0;i<8;++i)assert(SstLegacyParameters_Read((uint16_t)i)==liveLegacy[i]);
  assert(g_chb_dab_protection_enable==0);
 
@@ -76,7 +80,8 @@ int main(void)
  BuildImage(2,saved);g_chb_dab_params.current_kp=0.0F;
  OC_level_SET=610;HA_H_Voltage=790.0F;g_chb_dab_protection_enable=1;
  assert(SstParameterStore_Request(1)==SST_PARAM_OK);
- for(unsigned i=0;i<42;++i)assert(SstParameterTable_SnapshotRead((uint16_t)i)==saved[i]);
+ for(unsigned i=0;i<42;++i)
+  assert(SstParameterTable_SnapshotRead((uint16_t)i,SST_VOLTAGE_KP_LEGACY_ENCODING)==saved[i]);
  for(unsigned i=0;i<8;++i)assert(SstLegacyParameters_Read((uint16_t)i)==saved[42+i]);
  assert(g_chb_dab_protection_enable==1&&!g_chb_dab_command.run_enable&&!g_chb_dab_command.fault_reset);
  SstHardwareParameters_Read(liveHardware);
@@ -102,9 +107,19 @@ int main(void)
  assert(SstParameterStore_Request(1)==SST_PARAM_STORAGE);
  BuildImage(2,saved);assert(SstParameterStore_Request(1)==SST_PARAM_OK);
 
- /* v3 restores actual PM/FO/FB/AD variables through the real hardware adapter. */
+ /* v3 migrates contiguous UNIT numbering to the two new physical 501 groups. */
  saved[50+SST_HW_PM_A1]=0x81;saved[50+SST_HW_PM_A2]=0x04;
+ saved[50+SST_HW_PM_B1]=0xFF;saved[50+SST_HW_PM_B2]=0x3F;
+ saved[50+SST_HW_PM_C1]=0x82;saved[50+SST_HW_PM_C2]=0x20;
  saved[50+SST_HW_FO_A_ENABLE]=0x0181;saved[50+SST_HW_FB_ENABLE]=0x0041;
+ saved[50+SST_HW_FO_B_ENABLE]=0x3FFF;saved[50+SST_HW_FO_C_ENABLE]=0x2002;
+ memcpy(migratedHardware,saved+50,sizeof(migratedHardware));
+ migratedHardware[SST_HW_PM_A1]=0x01;migratedHardware[SST_HW_PM_A2]=0x09;
+ migratedHardware[SST_HW_PM_B1]=0x7F;migratedHardware[SST_HW_PM_B2]=0x7F;
+ migratedHardware[SST_HW_PM_C1]=0x02;migratedHardware[SST_HW_PM_C2]=0x41;
+ migratedHardware[SST_HW_FO_A_ENABLE]=0x0301;
+ migratedHardware[SST_HW_FO_B_ENABLE]=0x7F7F;
+ migratedHardware[SST_HW_FO_C_ENABLE]=0x4002;
  BuildImage(3,saved);
  eepromReadFailure=1;
  assert(SstParameterStore_Request(1)==SST_PARAM_STORAGE);
@@ -128,9 +143,9 @@ int main(void)
  g_chb_dab_params.switch_stable_10ms=8U;g_chb_dab_params.switch_timeout_10ms=170U;
  BuildImage(3,saved);assert(SstParameterStore_Request(1)==SST_PARAM_OK);
  assert(g_chb_dab_params.switch_stable_10ms==3U&&g_chb_dab_params.switch_timeout_10ms==100U);
- assert(HA_PM_A1==0x81&&HA_PM_A2==4&&Port_FO_1_EN==0x0181&&Port_FB_EN==0x0041);
  assert(hardwareLayoutWrites==1&&protectionWrites==3);
- SstHardwareParameters_Read(liveHardware);assert(memcmp(liveHardware,saved+50,sizeof(liveHardware))==0);
+ SstHardwareParameters_Read(liveHardware);
+ assert(memcmp(liveHardware,migratedHardware,sizeof(liveHardware))==0);
 
  /* v4 checks timing before applying anything and saves the actual two new values. */
  memcpy(malformed,saved,sizeof(saved));malformed[66]=200U;
@@ -141,10 +156,13 @@ int main(void)
  SstParameterStore_LoadFanThresholds();
  assert(SstParameterStore_GetResult()==SST_PARAM_OK);
  assert(g_chb_dab_params.fan_off_count==181U&&g_chb_dab_params.fan_on_count==247U);
+ HA_PM_A2=0U;
  assert(SstDpramV2Parameter_Store(1,&error_addr)==SST_PARAM_OK&&error_addr==SST_PARAM_NO_FIELD);
  assert(g_chb_dab_params.switch_stable_10ms==7U&&g_chb_dab_params.switch_timeout_10ms==140U);
  assert(g_chb_dab_params.fan_off_count==CHB_FAN_OFF_COUNT_DEFAULT&&
         g_chb_dab_params.fan_on_count==CHB_FAN_ON_COUNT_DEFAULT);
+ SstHardwareParameters_Read(liveHardware);
+ assert(memcmp(liveHardware,migratedHardware,sizeof(liveHardware))==0);
 
  /* A v5 boot with full restore disabled applies only its validated fan pair. */
  BuildImage(5,saved);
@@ -178,24 +196,83 @@ int main(void)
  assert(SstDpramV2Parameter_Store(1,&error_addr)==SST_PARAM_RANGE&&error_addr==0x023EU);
  assert(g_chb_dab_params.current_kp==0.0F&&OC_level_SET==610);
  BuildImage(5,saved);
+ HA_PM_C2=0U;
  assert(SstParameterStore_Request(1)==SST_PARAM_OK);
  assert(g_chb_dab_params.switch_stable_10ms==7U&&g_chb_dab_params.switch_timeout_10ms==140U);
  assert(g_chb_dab_params.fan_off_count==181U&&g_chb_dab_params.fan_on_count==247U);
+ SstHardwareParameters_Read(liveHardware);
+ assert(memcmp(liveHardware,migratedHardware,sizeof(liveHardware))==0);
+
+ /* v6 stores the raw 8+8 mask without moving or dropping either eighth channel. */
+ memcpy(saved+50,migratedHardware,sizeof(migratedHardware));
+ saved[50+SST_HW_PM_A1]=0x0081U;saved[50+SST_HW_PM_A2]=0x0089U;
+ saved[50+SST_HW_PM_B1]=0x00FFU;saved[50+SST_HW_PM_B2]=0x00FFU;
+ saved[50+SST_HW_FO_A_ENABLE]=0x8381U;
+ saved[50+SST_HW_FO_B_ENABLE]=0xFFFFU;
+ BuildImage(6,saved);
+ g_chb_dab_params.voltage_kp=1.0F;
+ g_chb_dab_params.fan_off_count=270U;g_chb_dab_params.fan_on_count=335U;
+ layout_before=hardwareLayoutWrites;protection_before=protectionWrites;
+ SstParameterStore_LoadFanThresholds();
+ assert(SstParameterStore_GetResult()==SST_PARAM_OK);
+ assert(g_chb_dab_params.fan_off_count==181U&&g_chb_dab_params.fan_on_count==247U);
+ assert(g_chb_dab_params.voltage_kp==1.0F);
+ assert(hardwareLayoutWrites==layout_before&&protectionWrites==protection_before);
+ SstHardwareParameters_Read(liveHardware);
+ assert(memcmp(liveHardware,migratedHardware,sizeof(liveHardware))==0);
+ assert(SstParameterStore_Request(1)==SST_PARAM_OK);
+ assert(fabsf(g_chb_dab_params.voltage_kp+0.12347F)<0.0000001F);
+ assert(SstParameterTable_ReadParameter(15U)==saved[15]);
+ SstHardwareParameters_Read(liveHardware);
+ assert(memcmp(liveHardware,saved+50,sizeof(liveHardware))==0);
+
+ /* V2 applies signed raw/10000 at 0x020E. Applying the wide maximum must persist it exactly. */
+ uint16_t actual[SST_DPRAM_V2_PARAMETER_WORDS];
+ SstDpramV2Parameter_Read(actual);
+ assert((int16_t)actual[0x0E]==-1235);
+ assert(SstDpramV2Parameter_Apply(actual,&error_addr)==SST_PARAM_OK&&error_addr==SST_PARAM_NO_FIELD);
+ assert(fabsf(g_chb_dab_params.voltage_kp+0.12347F)<0.0000001F);
+ actual[0x0E]=0x7FFFU;
+ assert(SstDpramV2Parameter_Apply(actual,&error_addr)==SST_PARAM_OK&&error_addr==SST_PARAM_NO_FIELD);
+ assert(fabsf(g_chb_dab_params.voltage_kp-3.2767F)<0.0000005F);
+ SstDpramV2Parameter_Read(actual);
+ assert(actual[0x0E]==0x7FFFU);
 
  /* Saving remains asynchronous, at most one EEPROM byte per 10 ms. */
  unsigned before=eepromWrites;g_chb_dab_protection_enable=0;
+ tickFractionMs=9U;
  assert(SstParameterStore_Request(0)==SST_PARAM_OK);
  assert(SstParameterStore_IsBusy());
  assert(SstParameterStore_Request(0)==SST_PARAM_BUSY&&SstParameterStore_Request(1)==SST_PARAM_BUSY);
+ SstParameterStore_Service();
+ assert(eepromWrites==before+1U&&eeprom[6*64]==0U);
+ /* The next Timer2 tick is just 1 ms after the first write, while the chip may still be busy. */
+ ++g_chb_dab_status.tick_10ms;tickFractionMs=0U;
+ SstParameterStore_Service();
+ assert(eepromWrites==before+1U&&SstParameterStore_IsBusy());
+ tickFractionMs=9U;
+ SstParameterStore_Service();
+ assert(eepromWrites==before+2U);
  FinishSave();assert(eepromWrites-before==149);
- assert(eeprom[6*64+2]==5&&eeprom[6*64+3]==148);
+ tickFractionMs=0U;
+ assert(eeprom[6*64+2]==7&&eeprom[6*64+3]==148);
+ assert(eeprom[6*64+36]==0xFFU&&eeprom[6*64+37]==0x7FU);
+ g_chb_dab_params.voltage_kp=0.0F;
  g_chb_dab_protection_enable=1;HA_H_Voltage=790.0F;
  g_chb_dab_params.switch_stable_10ms=3U;g_chb_dab_params.switch_timeout_10ms=100U;
  g_chb_dab_params.fan_off_count=270U;g_chb_dab_params.fan_on_count=335U;
+ HA_PM_A1=HA_PM_A2=HA_PM_B1=HA_PM_B2=0U;
+ Port_FO_1_EN=Port_FO_2_EN=0U;
+ SstParameterStore_LoadFanThresholds();
+ assert(SstParameterStore_GetResult()==SST_PARAM_OK&&g_chb_dab_params.voltage_kp==0.0F);
  assert(SstParameterStore_Request(1)==SST_PARAM_OK);
+ assert(fabsf(g_chb_dab_params.voltage_kp-3.2767F)<0.0000005F);
+ assert(SstParameterTable_SnapshotRead(15U,SST_VOLTAGE_KP_EXTENDED_ENCODING)==0x7FFFU);
  assert(g_chb_dab_protection_enable==1&&SstLegacyParameters_Read(7)==saved[49]);
  assert(g_chb_dab_params.switch_stable_10ms==7U&&g_chb_dab_params.switch_timeout_10ms==140U);
  assert(g_chb_dab_params.fan_off_count==181U&&g_chb_dab_params.fan_on_count==247U);
+ SstHardwareParameters_Read(liveHardware);
+ assert(memcmp(liveHardware,saved+50,sizeof(liveHardware))==0);
 
  /* No ACK during readback fails the save, even if the buffer happened to match. */
  assert(SstParameterStore_Request(0)==SST_PARAM_OK);
@@ -219,17 +296,19 @@ int main(void)
  Stopped();assert(SstParameterStore_Request(1)==SST_PARAM_STORAGE);
  assert(SstParameterStore_Request(0)==SST_PARAM_OK);FinishSave();
  /* Real V2 candidate offsets, error addresses, and preservation of untouched PI. */
- uint16_t actual[SST_DPRAM_V2_PARAMETER_WORDS];
  SstDpramV2Parameter_Read(actual);
- assert(actual[0x36]==0x0481U&&actual[0x32]==0x0181U&&actual[0x39]==7U&&actual[0x3A]==140U);
+ assert(actual[0x36]==0x0901U&&actual[0x32]==0x8381U&&actual[0x39]==7U&&actual[0x3A]==140U);
+ assert(actual[0x37]==0x7F7FU&&actual[0x33]==0xFFFFU);
  g_chb_dab_params.current_kp=-1.249166667F;
  SstDpramV2Parameter_Read(actual);
  float original_kp=g_chb_dab_params.current_kp;
  actual[0x3C]=1U;
  actual[0x36]=0x0101U;
- actual[0x37]=0x4000U;
+ actual[0x37]=0x8000U;
  assert(SstDpramV2Parameter_Apply(actual,&error_addr)==SST_PARAM_RANGE&&error_addr==0x0237U);
- assert(HA_PM_A1==0x81U&&HA_PM_A2==4U&&g_chb_dab_params.current_kp==original_kp);
+ assert(HA_PM_A1==0x81U&&HA_PM_A2==0x89U&&g_chb_dab_params.current_kp==original_kp);
+ actual[0x37]=0x0080U;
+ assert(SstDpramV2Parameter_Apply(actual,&error_addr)==SST_PARAM_RANGE&&error_addr==0x0237U);
  actual[0x37]=0U;
  actual[0x1A]=0U;
  assert(SstDpramV2Parameter_Apply(actual,&error_addr)==SST_PARAM_RANGE&&error_addr==0x021AU);
@@ -241,20 +320,22 @@ int main(void)
  actual[0x3D]=350U;actual[0x3E]=350U;
  assert(SstDpramV2Parameter_Apply(actual,&error_addr)==SST_PARAM_RANGE&&error_addr==0x023DU);
  assert(g_chb_dab_params.fan_off_count==181U&&g_chb_dab_params.fan_on_count==247U);
- assert(!g_chb_dab_command.fan_config_apply&&HA_PM_A1==0x81U&&HA_PM_A2==4U);
+ assert(!g_chb_dab_command.fan_config_apply&&HA_PM_A1==0x81U&&HA_PM_A2==0x89U);
  actual[0x3D]=295U;actual[0x3E]=CHB_FAN_COUNT_MAX+1U;
  assert(SstDpramV2Parameter_Apply(actual,&error_addr)==SST_PARAM_RANGE&&error_addr==0x023EU);
  actual[0x3E]=350U;
  PortRunFLAG.Bbits.Port_RunOrTest=1U;
  assert(SstDpramV2Parameter_Apply(actual,&error_addr)==SST_PARAM_OK&&error_addr==SST_PARAM_NO_FIELD);
- assert(HA_PM_A1==1U&&HA_PM_A2==1U&&g_chb_dab_params.current_kp==original_kp);
+ assert(HA_PM_A1==0x81U&&HA_PM_A2==0x81U&&g_chb_dab_params.current_kp==original_kp);
+ assert(HA_PM_B1==0x80U&&HA_PM_B2==0x80U);
+ assert(Port_FO_1_EN==0x8381U);
  assert(PortRunFLAG.Bbits.Port_RunOrTest&&PortRunFLAG.Bbits.Port_AutoOrManual);
  assert(g_chb_dab_params.switch_stable_10ms==25U&&g_chb_dab_params.switch_timeout_10ms==200U);
  assert(g_chb_dab_params.fan_off_count==295U&&g_chb_dab_params.fan_on_count==350U);
  assert(g_chb_dab_command.fan_config_apply);
  g_chb_dab_status.state=CHB_STATE_RUNNING;
  assert(SstDpramV2Parameter_Apply(actual,&error_addr)==SST_PARAM_BUSY);
- puts("PASS: v1-v4 migration; v5 persistence and fan-only boot; whole-image range and CRC checks; V2 offsets, scaling, error address and stopped apply");
+ puts("PASS: v1-v6 legacy migration and Kp precision, V2 wide Kp round-trip in v7, fan-only boot and whole-image validation");
 }
 '''
 

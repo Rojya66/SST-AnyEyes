@@ -88,9 +88,10 @@ static void tick(void)
 
 static void start_closed(void)
 {
+    const unsigned long sample_limit = 20000UL + 100UL * CHB_PRECHARGE_FO_WAIT_10MS;
     fixture(CHB_AC_MODE_CLOSED_LOOP);
     g_chb_dab_command.run_enable = 1U;
-    while (sample_number < 20000UL && g_chb_dab_status.state != CHB_STATE_RUNNING)
+    while (sample_number < sample_limit && g_chb_dab_status.state != CHB_STATE_RUNNING)
     {
         tick();
         assert(g_chb_dab_status.state != CHB_STATE_FAULT);

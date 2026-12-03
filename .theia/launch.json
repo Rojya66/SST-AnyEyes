@@ -1,0 +1,24 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "SST_CHB_V1.0",
+            "type": "ccs-debug",
+            "request": "launch",
+            "projectInfo": {
+                "name": "SST_CHB_V1.0",
+                "resourceId": "/SST_CHB_V1.0"
+            },
+            "connections": [
+                {
+                    "name": "Texas Instruments XDS2xx USB Debug Probe_0",
+                    "cores": [
+                        {
+                            "name": "C674X_0"
+                        }
+                    ]
+                }
+            ]
+        }
+    ]
+}

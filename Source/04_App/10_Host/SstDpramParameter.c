@@ -201,7 +201,7 @@ void SstDpramParameter_EncodeParameterSnapshot(uint16_t *words)
 {
     uint16_t index; /* 参数字序号。 */
     for (index = 0U; index < 42U; ++index)
-        words[index] = SstParameterTable_SnapshotRead(index);
+        words[index] = SstParameterTable_SnapshotRead(index, SST_VOLTAGE_KP_LEGACY_ENCODING);
     for (index = 0U; index < 8U; ++index)
         words[42U + index] = SstLegacyParameters_Read(index);
     words[50] = g_chb_dab_protection_enable;
@@ -236,7 +236,7 @@ uint16_t SstDpramParameter_ApplyParameterSnapshot(const uint16_t *words)
      * words[0]为硬件100us采样周期，必须保持实际值，不能借遥调改变10kHz。 */
     if ((SstParams_IsStopped() == 0U) || (SstParams_IsStorageBusy() != 0U))
         return SST_PARAM_BUSY;
-    if (words[0] != SstParameterTable_SnapshotRead(0U))
+    if (words[0] != SstParameterTable_SnapshotRead(0U, SST_VOLTAGE_KP_LEGACY_ENCODING))
     {
         g_sst_dpram_screen_result.error_word = 0U;
         return SST_PARAM_READ_ONLY;
@@ -268,7 +268,7 @@ uint16_t SstDpramParameter_ApplyParameterSnapshot(const uint16_t *words)
      * 负PI经int16解码、除比例后直接写float，不取绝对值、不额外反号。
      * 快照不含run_enable、dab_enable、fault_reset，因此遥调不能触发启动。 */
     SstDpramParameter_EncodeParameterSnapshot(actual);
-    SstParameterTable_SnapshotApplyChanged(words);
+    SstParameterTable_SnapshotApplyChanged(words, SST_VOLTAGE_KP_LEGACY_ENCODING);
     /* 提交第4步：42..49对应原软件OC/OV、预充巡检阈值；有变化才整组赋值。
      * 真实成员依次为OC_level_SET、OC_time_SET、OC_level_SET_L2、OC_time_SET_L2、
      * OV_level_SET、OV_time_SET、HA_L_Voltage_Precharge、HA_H_Voltage。 */

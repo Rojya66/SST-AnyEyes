@@ -116,28 +116,36 @@ static void ServiceUntilPublished(void)
 int main(void)
 {
     g_chb_dab_command.ac_mode = CHB_AC_MODE_CLOSED_LOOP;
-    HA_PM_A1 = 1U;
-    HA_PM_A2 = 3U;
-    HA_PM_B2 = 0x20U;
-    SLOT(Com_A1_PluginUnit_5).UNIT_LINK = 0x0101U;
-    SLOT(Com_A2_PluginUnit_6).UNIT_LINK = 0x0101U;
-    SLOT(Com_B2_PluginUnit_10).UNIT_LINK = 0x2020U;
+    HA_PM_A1 = 0xC1U;
+    HA_PM_A2 = 0xC3U;
+    HA_PM_B2 = 0x40U;
+    SLOT(Com_A1_PluginUnit_5).UNIT_LINK = 0xC1C1U;
+    SLOT(Com_A2_PluginUnit_6).UNIT_LINK = 0xC1C1U;
+    SLOT(Com_B2_PluginUnit_10).UNIT_LINK = 0x4040U;
+    SLOT(Com_A1_PluginUnit_5).DC[6] = 610; /* UNIT7. */
+    SLOT(Com_A1_PluginUnit_5).TEMP[6] = -80;
+    SLOT(Com_A1_PluginUnit_5).DC[7] = 999; /* Raw port8 is outside the screen rows. */
+    SLOT(Com_A1_PluginUnit_5).TEMP[7] = 999;
     SLOT(Com_A2_PluginUnit_6).DC[0] = 640;
     SLOT(Com_A2_PluginUnit_6).IR[0] = -13;
     SLOT(Com_A2_PluginUnit_6).IG[0] = 25;
     SLOT(Com_A2_PluginUnit_6).TEMP[0] = -10;
-    SLOT(Com_B2_PluginUnit_10).DC[5] = 820;
-    SLOT(Input_A_PluginUnit_8).FO_EN = 0x0001U;
-    SLOT(Input_A_PluginUnit_8).FO = 0x0301U;
-    SLOT(Input_A_PluginUnit_8).FO_LATCH = 0x4100U; /* 首报时的掩码与当前使能不同。 */
+    SLOT(Com_A2_PluginUnit_6).DC[6] = 780; /* UNIT14. */
+    SLOT(Com_A2_PluginUnit_6).TEMP[6] = -5;
+    SLOT(Com_A2_PluginUnit_6).DC[7] = 998;
+    SLOT(Com_A2_PluginUnit_6).TEMP[7] = 998;
+    SLOT(Com_B2_PluginUnit_10).DC[6] = 820;
+    SLOT(Input_A_PluginUnit_8).FO_EN = 0x8001U;
+    SLOT(Input_A_PluginUnit_8).FO = 0x8301U;
+    SLOT(Input_A_PluginUnit_8).FO_LATCH = 0xC100U; /* 首报时的掩码与当前使能不同。 */
     SLOT(Analog_PluginUnit_3).AD_PROT_LATCH = 0x2000U;
     SLOT(Putout_A_PluginUnit_7).SHUTDOWN = 0xFCFEU;
     SLOT(MainControl_PluginUnit_4).FB_LATCH = 0x0040U;
     PORT_RealTime_DATA.PORT_V_A = 1.F;
     PORT_RealTime_DATA.PORT_V_B = 2.F;
     Module_PM_CTL.PM_CTL16 = 0x0F11U;
-    observe[0] = 0x0300U;
-    observe[1] = 0x2000U;
+    observe[0] = 0xC3C0U;
+    observe[1] = 0x4000U;
     g_chb_dab_params.sample_period_s = 0.0001F;
     g_chb_dab_params.fan_off_count = 185U; /* 活动值可与本次事务请求不同。 */
     g_chb_dab_params.fan_on_count = 265U;
@@ -146,9 +154,9 @@ int main(void)
     g_chb_dab_status.fan_config_generation = 12U;
     g_chb_dab_status.fan_config_off_count = 180U;
     g_chb_dab_status.fan_config_on_count = 260U;
-    g_chb_dab_status.fan_config_confirmed[0] = 0x8101U;
-    g_chb_dab_status.fan_config_confirmed[1] = 0x2000U;
-    g_chb_dab_status.fan_config_rejected[0] = 0x0200U;
+    g_chb_dab_status.fan_config_confirmed[0] = 0xC101U;
+    g_chb_dab_status.fan_config_confirmed[1] = 0x4000U;
+    g_chb_dab_status.fan_config_rejected[0] = 0x8080U;
     g_chb_dab_status.fan_config_state = CHB_FAN_CONFIG_WAITING;
 
     SstFault_Init();
@@ -164,53 +172,57 @@ int main(void)
     assert(dpram[0x0518U] == 0x5678U && dpram[0x0519U] == 0x1234U);
     assert(dpram[0x0524U] == 0x0BU);
     assert(dpram[0x0540U] == 0U && dpram[0x0541U] == 0x3F80U);
-    assert(dpram[0x0580U] == 0x0301U && dpram[0x0583U] == 0x0101U);
-    assert(dpram[0x0586U] == 0x0101U && dpram[0x0589U] == 0x0200U);
-    assert(dpram[0x0592U] == 1U && dpram[0x0595U] == 0x0100U);
+    assert(dpram[0x0580U] == 0xC3C1U && dpram[0x0583U] == 0xC1C1U);
+    assert(dpram[0x0586U] == 0xC1C1U && dpram[0x0589U] == 0x0200U);
+    assert(dpram[0x058FU] == 0x8001U && dpram[0x0592U] == 0x8001U);
+    assert(dpram[0x0595U] == 0xC100U);
     assert(dpram[0x05A0U] == 0x0040U && dpram[0x05A8U] == 0x2000U);
-    assert(dpram[0x05A3U] == 0x3CFEU && dpram[0x05A9U] == 0x0211U);
+    assert(dpram[0x05A3U] == 0xFCFEU && dpram[0x05A9U] == 0x0211U);
     assert(dpram[0x05AAU] == 180U && dpram[0x05ABU] == 260U && dpram[0x05ACU] == 12U);
-    assert(dpram[0x05ADU] == 0x0101U && dpram[0x05B0U] == 0x0200U);
+    assert(dpram[0x05ADU] == 0xC101U && dpram[0x05B0U] == 0x8080U);
     assert(dpram[0x05B3U] == CHB_FAN_CONFIG_WAITING);
-    assert(dpram[0x0598U] == 0x0300U && dpram[0x059BU] == 0x0100U);
-    assert(dpram[0x0620U] == 640U && dpram[0x0621U] == (uint16_t)-13);
-    assert(dpram[0x0622U] == 25U && dpram[0x0623U] == (uint16_t)-10);
-    assert(dpram[0x056EU] == (uint16_t)-10 && dpram[0x0624U] == 0U);
+    assert(dpram[0x0598U] == 0x4340U && dpram[0x059BU] == 0x4140U);
+    assert(dpram[0x0618U] == 610U && dpram[0x061BU] == (uint16_t)-80);
+    assert(dpram[0x061CU] == 640U && dpram[0x061DU] == (uint16_t)-13);
+    assert(dpram[0x061EU] == 25U && dpram[0x061FU] == (uint16_t)-10);
+    assert(dpram[0x0620U] == 0U && dpram[0x0634U] == 780U);
+    assert(dpram[0x056EU] == (uint16_t)-5);
 #if SST_PHASE_A_ONLY_TEST
     assert(reads501 == 4U && dpram[0x0581U] == 0 && dpram[0x059CU] == 0);
     assert(dpram[0x0543U] == 0U && dpram[0x066CU] == 0U);
     assert(dpram[0x05AEU] == 0U);
 #else
-    assert(reads501 == 6U && dpram[0x0581U] == 0x2000U && dpram[0x059CU] == 0x2000U);
+    assert(reads501 == 6U && dpram[0x0581U] == 0x4000U && dpram[0x059CU] == 0x4000U);
     assert(dpram[0x0543U] == 0x4000U && dpram[0x066CU] == 820U);
-    assert(dpram[0x05AEU] == 0x2000U);
+    assert(dpram[0x05AEU] == 0x4000U);
 #endif
 
-    /* A9 的 F1 在线保留且 Udc 不可用，模块快照在 100ms 时撤销它的数据资格。 */
-    SLOT(Com_A2_PluginUnit_6).UNIT_LINK = 0x0001U;
+    /* A8 的 F1 在线保留且 Udc 不可用，模块快照在 100ms 时撤销它的数据资格。 */
+    SLOT(Com_A2_PluginUnit_6).UNIT_LINK = 0xC0C1U;
     g_chb_dab_status.tick_10ms += 9U;
     ServiceUntilPublished();
-    assert(dpram[0x0583U] == 0x0101U && dpram[0x0586U] == 1U);
-    assert(dpram[0x059BU] == 0x0100U);
+    assert(dpram[0x0583U] == 0xC1C1U && dpram[0x0586U] == 0xC0C1U);
+    assert(dpram[0x059BU] == 0x4140U);
     ++g_chb_dab_status.tick_10ms;
     ServiceUntilPublished();
-    assert(dpram[0x059BU] == 0U && dpram[0x0620U] == 0U);
+    assert(dpram[0x059BU] == 0x4040U && dpram[0x061CU] == 0U && dpram[0x0634U] == 780U);
 
     /* 501 故障位置进入当前报警及详细历史，互不受后续实时掉线图改变的影响。 */
     g_chb_dab_status.state = CHB_STATE_FAULT;
     g_chb_dab_status.fault_code = CHB_FAULT_UNIT_LINK;
-    g_chb_dab_status.unit_link_missing[0] = 0x0100U;
+    g_chb_dab_status.unit_link_missing[0] = 0xC100U;
     SstFault_Service();
     g_chb_dab_status.tick_10ms += 3U;
     ServiceUntilPublished();
     assert(dpram[0x0700U] == 0xA000U && dpram[0x0701U] == 8U);
-    assert(dpram[0x0720U] == 39103U && dpram[0x058CU] == 0x0100U);
+    assert(dpram[0x0720U] == 39103U && dpram[0x058CU] == 0xC100U);
     assert(dpram[0x0801U] == 1U && dpram[0x0802U] == 1U);
-    assert(dpram[0x0810U] == 39103U && dpram[0x081FU] == 0x0100U);
+    assert(dpram[0x0810U] == 39103U && dpram[0x081FU] == 0xC100U);
 
     g_chb_dab_status.fault_code = CHB_FAULT_NONE;
     g_chb_dab_status.state = CHB_STATE_STOPPED;
     SstFault_Service();
+    SLOT(Input_A_PluginUnit_8).FO_EN = 0U; /* This episode has no enabled module evidence. */
     g_chb_dab_status.state = CHB_STATE_FAULT;
     g_chb_dab_status.fault_code = CHB_FAULT_HARDWARE;
     g_chb_dab_status.unit_link_missing[0] = 0x0301U;
@@ -220,17 +232,19 @@ int main(void)
     assert(dpram[0x058CU] == 0U);
     assert(dpram[0x0801U] == 2U && dpram[0x0802U] == 2U);
     assert(dpram[0x0810U] == 19101U && dpram[0x081FU] == 0U);
-    assert(dpram[0x0822U] == 39103U && dpram[0x0831U] == 0x0100U);
+    assert(dpram[0x0822U] == 39103U && dpram[0x0831U] == 0xC100U);
     /* At open-loop arming, the startup check has entered FAULT before PWM
      * was enabled, and the legacy ISR has captured FB without setting FO_A. */
     g_chb_dab_status.fault_code = CHB_FAULT_NONE;
     g_chb_dab_status.state = CHB_STATE_STOPPED;
     SstFault_Service();
     SLOT(MainControl_PluginUnit_4).FB_EN = 0x0040U;
-    SLOT(Input_A_PluginUnit_8).FO_EN = 0x0101U;
-    SLOT(Input_A_PluginUnit_8).FO_LATCH = 0x0101U;
+    SLOT(Input_A_PluginUnit_8).FO_EN = 0xC101U;
+    SLOT(Input_A_PluginUnit_8).FO_LATCH = 0xC101U;
     SLOT(Com_A1_PluginUnit_5).STATUS[0].STATUS16 = 0x0202U; /* A1 Ig fault. */
-    SLOT(Com_A2_PluginUnit_6).STATUS[0].STATUS16 = 0x0404U; /* A9 Ir fault. */
+    SLOT(Com_A2_PluginUnit_6).STATUS[0].STATUS16 = 0x0404U; /* A8 Ir fault. */
+    SLOT(Com_A2_PluginUnit_6).STATUS[6].STATUS16 = 0x0404U; /* A14 Ir fault. */
+    SLOT(Com_A2_PluginUnit_6).STATUS[7].STATUS16 = 0x0404U; /* Raw port8 Ir fault. */
     g_chb_dab_command.ac_mode = CHB_AC_MODE_OPEN_LOOP;
     g_chb_dab_status.state = CHB_STATE_FAULT;
     g_chb_dab_status.fault_code = CHB_FAULT_HARDWARE;
@@ -240,13 +254,13 @@ int main(void)
     g_chb_dab_status.tick_10ms += 3U;
     ServiceUntilPublished();
     assert(dpram[0x0510U] == CHB_STATE_FAULT && dpram[0x0511U] == CHB_AC_MODE_OPEN_LOOP);
-    assert((dpram[0x0513U] & 3U) == 0U && dpram[0x0595U] == 0x0101U);
+    assert((dpram[0x0513U] & 3U) == 0U && dpram[0x0595U] == 0xC101U);
     assert(dpram[0x0701U] == CHB_FAULT_HARDWARE && dpram[0x0702U] == 19105U);
     assert(dpram[0x0704U] == 2U && dpram[0x0720U] == 19105U && dpram[0x0721U] == 19117U);
     assert(dpram[0x0801U] == 4U && dpram[0x0802U] == 4U);
     assert(dpram[0x0810U] == 19117U && dpram[0x0812U] == CHB_FAULT_HARDWARE);
     assert(dpram[0x0814U] == 0U && dpram[0x0816U] == 0x0040U);
-    assert(dpram[0x0817U] == 0x0100U && dpram[0x0818U] == 0U && dpram[0x0819U] == 0U);
+    assert(dpram[0x0817U] == 0xC100U && dpram[0x0818U] == 0U && dpram[0x0819U] == 0U);
     assert(dpram[0x0822U] == 19105U && dpram[0x0824U] == CHB_FAULT_HARDWARE);
     assert(dpram[0x0826U] == 0U && dpram[0x0828U] == 0x0040U);
     assert(dpram[0x0829U] == 1U && dpram[0x082AU] == 0U && dpram[0x082BU] == 0U);
@@ -267,9 +281,9 @@ int main(void)
     assert(dpram[0x0704U] == 1U && dpram[0x0720U] == 39105U && dpram[0x0721U] == 0U);
     assert(dpram[0x0801U] == 5U && dpram[0x0802U] == 5U);
     assert(dpram[0x0810U] == 39105U && dpram[0x0812U] == CHB_FAULT_FAN_CONFIG);
-    assert(dpram[0x0822U] == 19117U && dpram[0x0829U] == 0x0100U);
+    assert(dpram[0x0822U] == 19117U && dpram[0x0829U] == 0xC100U);
     assert(dpram[0x0834U] == 19105U && dpram[0x083BU] == 0x0001U);
-    printf("PASS V2.1 telemetry phase=%u: F1 validity, fan configuration and separate Ig/Ir history\n",
+    printf("PASS V2.2 telemetry phase=%u: native status bits, UNIT7/8/14 rows, fan status and separate Ig/Ir history\n",
            SST_PHASE_A_ONLY_TEST);
     return 0;
 }

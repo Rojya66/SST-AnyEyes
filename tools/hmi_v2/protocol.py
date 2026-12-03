@@ -1,4 +1,4 @@
-"""SST CHB V2.1 Modbus TCP access for the panel and bench client."""
+"""SST CHB V2.2 Modbus TCP access for the panel and bench client."""
 
 import csv
 from dataclasses import dataclass
@@ -9,12 +9,16 @@ import struct
 import time
 
 
-SIGNATURE = (0x5353, 0x0201)
+SIGNATURE = (0x5353, 0x0202)
 VERSION_LABEL = f"V{SIGNATURE[1] >> 8}.{SIGNATURE[1] & 0xFF}"
 CONTROL_START = 0x0100
 PARAMETER_COMMAND = 0x01FF
 PARAMETER_START = 0x0200
 PARAMETER_COUNT = 63
+PARAMETER_APPLY_WIRE = SIGNATURE[1]
+PARAMETER_PM = range(0x0236, 0x0239)
+UNIT_SCREEN_MASK = 0x7F7F
+UNIT_SCREEN_BITS = tuple(1 << bit for bit in range(16) if UNIT_SCREEN_MASK & (1 << bit))
 CONTROL_RECEIPT = 0x0504
 PARAMETER_RECEIPT = 0x0507
 LEFT_MAILBOX = 0x1FFE
@@ -51,7 +55,8 @@ class Receipt:
         )
         result = descriptions[self.result] if self.result < len(descriptions) else str(self.result)
         detail = f"，出错地址 0x{self.error_address:04X}" if self.error_address != 0xFFFF else ""
-        return f"DSP 完成计数 {self.count} · 操作 {self.operation} · {result}{detail}"
+        operation = f"0x{self.operation:04X}" if self.operation == PARAMETER_APPLY_WIRE else self.operation
+        return f"DSP 完成计数 {self.count} · 操作 {operation} · {result}{detail}"
 
 
 @dataclass(frozen=True)
@@ -104,6 +109,8 @@ class Point:
         minimum, maximum = bounds[self.encoding]
         if not minimum <= raw <= maximum:
             raise ValueError(f"{self.label} 超过 {self.encoding} 编码范围")
+        if self.address in PARAMETER_PM and raw & ~UNIT_SCREEN_MASK:
+            raise ValueError(f"{self.label} 仅允许位图 0x{UNIT_SCREEN_MASK:04X} 内的位")
         return raw & 0xFFFF
 
 
@@ -275,8 +282,8 @@ class Panel:
     def control(self, operation, observation=(0, 0, 0)):
         if operation not in range(1, 14):
             raise ValueError("控制操作号错误")
-        if len(observation) != 3 or any(not 0 <= mask <= 0x3FFF for mask in observation):
-            raise ValueError("观察掩码须为三个 14 位值")
+        if len(observation) != 3 or any(mask & ~UNIT_SCREEN_MASK for mask in observation):
+            raise ValueError(f"三相观察掩码仅允许位图 0x{UNIT_SCREEN_MASK:04X} 内的位")
         self.check_version()
         before = self.bus.read(CONTROL_RECEIPT, 1)[0]
         self.bus.write_words(CONTROL_START, (operation, *observation))
@@ -285,16 +292,21 @@ class Panel:
     def parameter(self, operation, words=None):
         if operation not in (1, 2, 3, 4):
             raise ValueError("遥调操作号错误")
-        if operation == 1 and (words is None or len(words) != PARAMETER_COUNT):
-            raise ValueError(f"遥调应用需要完整的 {PARAMETER_COUNT} 个设置字")
+        if operation == 1:
+            if words is None or len(words) != PARAMETER_COUNT:
+                raise ValueError(f"遥调应用需要完整的 {PARAMETER_COUNT} 个设置字")
+            for address in PARAMETER_PM:
+                if words[address - PARAMETER_START] & ~UNIT_SCREEN_MASK:
+                    raise ValueError(f"0x{address:04X} 仅允许位图 0x{UNIT_SCREEN_MASK:04X} 内的位")
+        wire_operation = PARAMETER_APPLY_WIRE if operation == 1 else operation
         self.check_version()
         before, _, _, _, busy = self.bus.read(PARAMETER_RECEIPT, 5)
         if busy:
             raise ProtocolError("DSP 遥调忙")
         if operation == 1:
-            self.bus.write_words(PARAMETER_COMMAND, (operation, *words))
+            self.bus.write_words(PARAMETER_COMMAND, (wire_operation, *words))
         else:
             self.bus.write_word(PARAMETER_COMMAND, operation)
-        receipt = self._submit(2, operation, before)
+        receipt = self._submit(2, wire_operation, before)
         active = self.bus.read(PARAMETER_START, PARAMETER_COUNT)
         return receipt, dict(enumerate(active, PARAMETER_START))

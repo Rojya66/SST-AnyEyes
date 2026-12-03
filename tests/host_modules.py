@@ -16,7 +16,7 @@ def host_source(path):
     if path.name == "SstHardwareParameters.c":
         # The real adapter executes against the fake FPGA/port variables declared
         # by the fixture, without importing absolute-register hardware headers.
-        return re.sub(r'^\s*#\s*include\s*"(?!SstHardwareParameters.h)[^"\n]+"[^\n]*$',
+        return re.sub(r'^\s*#\s*include\s*"(?!(?:SstHardwareParameters|SstUnitLayout)\.h")[^"\n]+"[^\n]*$',
                       "", read(path), flags=re.MULTILINE)
     return re.sub(r'^\s*#\s*include\s*"([^"\n]+)"[^\n]*$',
                   lambda match: "" if match[1] in HARDWARE_HEADERS else match[0],

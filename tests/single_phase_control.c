@@ -42,6 +42,8 @@ static void reset_test_io(void)
     io_calls = 0U;
     state_calls = 0U;
     reset_calls = 0U;
+    fake_unit_reset_high = 0U;
+    fake_unit_reset_pulses = 0U;
     module_pwm_enable_calls = 0U;
     module_50hz_enable_calls = 0U;
     all_shutdown_calls = 0U;
@@ -261,7 +263,7 @@ static unsigned long start_single_phase_closed_loop(unsigned short startup_strat
     g_chb_dab_params.output_phase_compensation_rad = 0.0F;
     g_chb_dab_command.run_enable = 1U;
     g_chb_dab_command.dab_enable = 1U;
-    for (sample = 1UL; sample < 30000UL; ++sample)
+    for (sample = 1UL; sample < 60000UL; ++sample)
     {
         control_step(sample, 50.0F, 311.0F, 7.0F, 600.0F);
         if (g_chb_dab_status.state == CHB_STATE_FAULT)
@@ -291,12 +293,14 @@ static unsigned long start_single_phase_closed_loop(unsigned short startup_strat
 static void test_closed_loop_takeover_and_neutral_phases(void)
 {
     unsigned long sample;
+    unsigned long end_sample;
     unsigned short saw_ramp = 0U;
     unsigned short saw_voltage_loop = 0U;
     float id_before_rise = 0.0F;
 
     sample = start_single_phase_closed_loop(CHB_STARTUP_ID_RAMP);
-    for (; sample < 32000UL; ++sample)
+    end_sample = sample + 2000UL;
+    for (; sample < end_sample; ++sample)
     {
         control_step(sample, 50.0F, 311.0F, 7.0F, 600.0F);
         if (g_chb_dab_status.startup_phase == CHB_STARTUP_ID_RAMP_PHASE)
@@ -317,12 +321,10 @@ static void test_closed_loop_takeover_and_neutral_phases(void)
     assert(FPGA_Interface[12].Reference == (unsigned short)HA_ReferenceDEF_C);
 
     /* Increasing only the A DC bus must be visible to the voltage outer loop. */
+    end_sample = sample + 100UL;
+    for (sample += 1UL; sample < end_sample; ++sample)
     {
-        unsigned long end_sample = sample + 100UL;
-        for (sample += 1UL; sample < end_sample; ++sample)
-        {
-            control_step(sample, 50.0F, 311.0F, 7.0F, 700.0F);
-        }
+        control_step(sample, 50.0F, 311.0F, 7.0F, 700.0F);
     }
     assert(g_chb_dab_status.voltage_loop_active != 0U);
     assert(g_chb_dab_status.id_reference_a < id_before_rise - 5.0F);
@@ -380,11 +382,13 @@ static void assert_unused_phase_references(void)
 static void test_b_c_isolation(void)
 {
     unsigned long sample;
+    unsigned long end_sample;
     uint64_t clean_hash;
     uint64_t poisoned_hash;
 
     sample = start_single_phase_closed_loop(CHB_STARTUP_SOURCE_COMPATIBLE);
-    for (; sample < 12000UL; ++sample)
+    end_sample = sample + 12000UL;
+    for (; sample < end_sample; ++sample)
     {
         control_step(sample, 50.0F, 311.0F, 7.0F, 600.0F);
         assert_unused_phase_references();
@@ -393,7 +397,8 @@ static void test_b_c_isolation(void)
     clean_hash = trace_hash;
 
     sample = start_single_phase_closed_loop(CHB_STARTUP_SOURCE_COMPATIBLE);
-    for (; sample < 12000UL; ++sample)
+    end_sample = sample + 12000UL;
+    for (; sample < end_sample; ++sample)
     {
         feed_single_phase(sample, 50.0F, 311.0F, 7.0F, 600.0F);
         HA_Port_Volt_B = NAN;
@@ -957,23 +962,33 @@ static void test_precharge_fan_config(void)
     fake_fan_config[a1].confirmed = 1U;
     g_chb_dab_status.dc_voltage_min_v = 600.0F;
     g_chb_dab_params.precharge_stable_10ms = 1U;
+    /* Let the heartbeat finish within the real ACK window, which starts after KT1 settles. */
+    g_chb_dab_params.kt1_settle_10ms = CHB_PRECHARGE_FO_WAIT_10MS - 4U;
     g_chb_dab_command.run_enable = 1U;
     unit_link_service_tick();
     generation = g_chb_dab_status.fan_config_generation;
     assert(g_chb_dab_status.state == CHB_STATE_PRECHARGE);
     assert(generation != fake_fan_config[a1].reply_generation && generation == fake_fan_config[a2].generation);
     unit_link_service_tick();
-    unit_link_service_tick();
-    assert(fake_fo_phases == 1U && s_precharge_stable_count == 0U);
+    assert(g_chb_dab_status.state == CHB_STATE_KT1_SETTLE && g_chb_dab_status.kt1_close_command);
+    assert(fake_fo_phases == 0U && s_precharge_stable_count == 0U);
     assert(g_chb_dab_status.fan_config_confirmed[0] == 0U);
     fake_fan_config[a1].reply_generation = generation;
     unit_link_service_tick();
-    assert(g_chb_dab_status.fan_config_confirmed[0] == 1U && !g_chb_dab_status.kt1_close_command);
+    for (tick = 2U; tick <= CHB_PRECHARGE_FO_WAIT_10MS; ++tick)
+        unit_link_service_tick();
+    assert(g_chb_dab_status.state == CHB_STATE_KT1_SETTLE && !fake_ac_pwm);
+    assert(s_precharge_stable_count >= g_chb_dab_params.precharge_stable_10ms);
+    assert(fake_unit_reset_pulses == 1U && fake_unit_reset_high == 0U);
+    assert(g_chb_dab_status.fan_config_state == CHB_FAN_CONFIG_WAITING);
+    assert(g_chb_dab_status.fan_config_confirmed[0] == 1U && fake_fo_phases == 0U);
     fake_fan_config[a2].reply_generation = generation;
     fake_fan_config[a2].confirmed = 0x20U;
     unit_link_service_tick();
     assert(g_chb_dab_status.fan_config_confirmed[0] == 0x2001U);
-    assert(g_chb_dab_status.state == CHB_STATE_KT1_SETTLE);
+    assert(g_chb_dab_status.state == CHB_STATE_KT1_SETTLE && fake_fo_phases == 1U && !fake_ac_pwm);
+    unit_link_service_tick(); /* Read FO after a poll has elapsed since arming. */
+    assert(g_chb_dab_status.state == CHB_STATE_WAIT_PLL);
 
     setup_single_phase(CHB_AC_MODE_CLOSED_LOOP);
     g_chb_dab_params.fan_off_count = 180U;
@@ -985,11 +1000,16 @@ static void test_precharge_fan_config(void)
 
     setup_single_phase(CHB_AC_MODE_CLOSED_LOOP);
     fake_fan_config[a1].supported = 1U;
+    g_chb_dab_params.kt1_settle_10ms = 4U;
     g_chb_dab_command.run_enable = 1U;
     unit_link_service_tick();
+    unit_link_service_tick();
+    for (tick = 1U; tick < g_chb_dab_params.kt1_settle_10ms; ++tick)
+        unit_link_service_tick();
+    assert(g_chb_dab_status.state == CHB_STATE_KT1_SETTLE && s_fan_config_wait_ticks == 0U);
     for (tick = 0U; tick < CHB_FAN_CONFIG_TIMEOUT_10MS; ++tick)
         unit_link_service_tick();
-    assert(g_chb_dab_status.state == CHB_STATE_PRECHARGE && !fake_ac_pwm);
+    assert(g_chb_dab_status.state == CHB_STATE_KT1_SETTLE && !fake_ac_pwm);
     unit_link_service_tick();
     assert(g_chb_dab_status.fault_code == CHB_FAULT_FAN_CONFIG);
     assert(g_chb_dab_status.fan_config_state == CHB_FAN_CONFIG_FAILED && !fake_ac_pwm);
@@ -998,9 +1018,12 @@ static void test_precharge_fan_config(void)
     fake_fan_config[a1].supported = 1U;
     g_chb_dab_command.run_enable = 1U;
     unit_link_service_tick();
+    unit_link_service_tick();
     fake_fan_config[a1].reply_generation = g_chb_dab_status.fan_config_generation;
     fake_fan_config[a1].rejected = 1U;
-    unit_link_service_tick();
+    for (tick = 0U; tick <= g_chb_dab_params.kt1_settle_10ms &&
+         g_chb_dab_status.fault_code == CHB_FAULT_NONE; ++tick)
+        unit_link_service_tick();
     assert(g_chb_dab_status.fault_code == CHB_FAULT_FAN_CONFIG);
     assert(g_chb_dab_status.fan_config_rejected[0] == 1U);
 
@@ -1020,7 +1043,7 @@ static void test_precharge_fan_config(void)
     assert(g_chb_dab_status.fan_config_state == CHB_FAN_CONFIG_DEFAULTS);
     assert(g_chb_dab_status.fan_config_confirmed[0] == 1U);
     assert(fake_fan_config[a2].generation == 0U);
-    puts("PASS fan config: stopped apply, precharge confirmation, unsupported, stale, missing and rejected replies");
+    puts("PASS fan config: stopped apply, ACK-gated FO, post-settle timeout, unsupported and rejected replies");
 }
 
 static void test_precharge_link_and_fo(void)
@@ -1028,15 +1051,20 @@ static void test_precharge_link_and_fo(void)
     const unsigned short a1 = Com_A1_PluginUnit_5 - 2U;
     const unsigned short a2 = Com_A2_PluginUnit_6 - 2U;
     const unsigned short b1 = Com_B1_PluginUnit_9 - 2U;
+    unsigned short generation;
+    unsigned short tick;
+
     setup_single_phase(CHB_AC_MODE_CLOSED_LOOP);
     HA_PM_A2 = 0x20U;
     NHA_module_A = 2U;
     HA_PM_B1 = 0x40U;
     fake_unit_link[a1] = 0x0101U;
-    fake_unit_link[a2] = 0x0020U;
+    fake_unit_link[a2] = 0U;
     fake_unit_link[b1] = 0U; /* 单相试验不等待B相。 */
     fake_unit_loss[a2] = 0x20U;
     fake_fo_enable[0] = 0x2001U;
+    fake_fan_config[a1].supported = 1U;
+    fake_fan_config[a1].confirmed = 1U;
     g_chb_dab_params.precharge_stable_10ms = 2U;
     g_chb_dab_params.kt1_settle_10ms = 1U;
     g_chb_dab_params.pll_lock_10ms = 2U;
@@ -1046,35 +1074,47 @@ static void test_precharge_link_and_fo(void)
     unit_link_service_tick();
     assert(g_chb_dab_status.state == CHB_STATE_PRECHARGE && fake_fo_phases == 0U);
     assert(fake_unit_loss[a2] == 0U);
-    unit_link_service_tick();
+    generation = fake_fan_config[a1].generation;
+    fake_fan_config[a1].reply_generation = generation;
+    for (tick = 0U; tick < 301U; ++tick)
+        unit_link_service_tick();
+    assert(g_chb_dab_status.state == CHB_STATE_KT1_SETTLE && g_chb_dab_status.kt1_close_command);
     assert(s_precharge_stable_count == 0U && fake_fo_phases == 0U);
 
     fake_unit_link[a2] = 0x2020U;
+    for (tick = 0U; tick < 150U; ++tick)
+        unit_link_service_tick();
+    assert(g_chb_dab_status.fan_config_confirmed[0] == 1U);
+    fake_unit_loss[a2] = 0x20U; /* F1 recovered between polls, but F2 caught the gap. */
     unit_link_service_tick();
-    assert(s_precharge_stable_count == 0U && fake_fo_phases == 1U);
+    assert(fake_unit_loss[a2] == 0U && fake_fo_phases == 0U);
+    assert(g_chb_dab_status.unit_link_missing[0] == 0x2000U);
+    assert(fake_fan_config[a1].generation != generation && g_chb_dab_status.fan_config_confirmed[0] == 0U);
+    fake_fan_config[a1].reply_generation = fake_fan_config[a1].generation;
+
+    /* The first all-online sample is the origin, so 300 samples span 299 ticks. */
+    for (tick = 0U; tick < 300U; ++tick)
+    {
+        unit_link_service_tick();
+        assert(fake_fo_phases == 0U && g_chb_dab_status.state == CHB_STATE_KT1_SETTLE);
+        assert(g_chb_dab_status.kt1_close_command && !fake_ac_pwm && !fake_dab_pwm);
+    }
+    assert(s_precharge_stable_count >= g_chb_dab_params.precharge_stable_10ms);
     fake_fo_input[0][0] = 0x2000U;
     unit_link_service_tick();
-    assert(s_precharge_stable_count == 0U); /* FB未使能也要看701实时FO。 */
+    assert(g_chb_dab_status.state == CHB_STATE_KT1_SETTLE && fake_fo_phases == 1U);
+    unit_link_service_tick();
+    assert(g_chb_dab_status.state == CHB_STATE_KT1_SETTLE); /* 701 live FO independently blocks PLL. */
     fake_fo_input[0][0] = 0U;
     fake_fo_input[0][1] = 0x2000U;
     unit_link_service_tick();
-    assert(s_precharge_stable_count == 0U);
+    assert(g_chb_dab_status.state == CHB_STATE_KT1_SETTLE);
     fake_fo_input[0][1] = 0U;
     fake_fb_enable = 0x0040U;
     fake_fb_input[1] = 0x0040U;
     unit_link_service_tick();
-    assert(s_precharge_stable_count == 0U && reset_calls == 0U);
+    assert(g_chb_dab_status.state == CHB_STATE_KT1_SETTLE && reset_calls == 0U);
     fake_fb_input[1] = 0U;
-    unit_link_service_tick();
-    assert(s_precharge_stable_count == 1U);
-    fake_unit_loss[a2] = 0x20U;
-    unit_link_service_tick();
-    assert(s_precharge_stable_count == 0U && fake_unit_loss[a2] == 0U);
-    assert(g_chb_dab_status.unit_link_missing[0] == 0x2000U);
-    assert((Chb_ReadUnitLinks(0U) == 0U) && (g_chb_dab_status.unit_link_missing[0] == 0x2000U));
-    unit_link_service_tick();
-    unit_link_service_tick();
-    assert(g_chb_dab_status.state == CHB_STATE_KT1_SETTLE);
     unit_link_service_tick();
     assert(g_chb_dab_status.state == CHB_STATE_WAIT_PLL);
     g_chb_dab_status.pll_locked = 1U;
@@ -1092,12 +1132,98 @@ static void test_precharge_link_and_fo(void)
     assert(g_chb_dab_status.state == CHB_STATE_FAULT && !fake_ac_pwm && !fake_dab_pwm);
     assert(g_chb_dab_status.fault_code == CHB_FAULT_UNIT_LINK);
     assert(g_chb_dab_status.unit_link_missing[0] == 0x2000U && fake_fo_phases == 1U);
-    puts("PASS link readiness, FO arming delay, lost pulse, PLL restart, and running trip");
+    puts("PASS KT1 first, 3 s all-UNIT heartbeat, F2 and fan restart, FO gate, and running trip");
+}
+
+static void test_precharge_voltage_stability_and_timeout(void)
+{
+    const unsigned short a1 = Com_A1_PluginUnit_5 - 2U;
+    unsigned short tick;
+
+    setup_single_phase(CHB_AC_MODE_CLOSED_LOOP);
+    g_chb_dab_params.kt1_settle_10ms = 1U;
+    g_chb_dab_params.precharge_stable_10ms = 3U;
+    g_chb_dab_status.dc_voltage_min_v = 200.0F;
+    g_chb_dab_command.run_enable = 1U;
+    unit_link_service_tick();
+    for (tick = 0U; tick <= CHB_PRECHARGE_FO_WAIT_10MS; ++tick)
+        unit_link_service_tick();
+    assert(g_chb_dab_status.state == CHB_STATE_KT1_SETTLE && g_chb_dab_status.kt1_close_command);
+    assert(s_precharge_stable_count == 0U && fake_fo_phases == 0U && fake_unit_reset_pulses == 0U);
+    g_chb_dab_status.dc_voltage_min_v = 600.0F;
+    unit_link_service_tick();
+    unit_link_service_tick();
+    assert(s_precharge_stable_count == 2U && fake_fo_phases == 0U && fake_unit_reset_pulses == 0U);
+    g_chb_dab_status.dc_voltage_min_v = 200.0F;
+    unit_link_service_tick();
+    assert(s_precharge_stable_count == 0U && fake_fo_phases == 0U);
+    g_chb_dab_status.dc_voltage_min_v = 600.0F;
+    unit_link_service_tick();
+    unit_link_service_tick();
+    assert(s_precharge_stable_count == 2U && fake_fo_phases == 0U && fake_unit_reset_pulses == 0U);
+    unit_link_service_tick();
+    assert(fake_unit_reset_high == 1U && fake_unit_reset_pulses == 1U && fake_fo_phases == 0U);
+    unit_link_service_tick();
+    assert(fake_unit_reset_high == 1U && fake_fo_phases == 0U);
+    unit_link_service_tick();
+    assert(fake_unit_reset_high == 0U && fake_fo_phases == 0U);
+    unit_link_service_tick();
+    assert(g_chb_dab_status.state == CHB_STATE_KT1_SETTLE && fake_fo_phases == 1U && fake_unit_reset_pulses == 1U);
+    fake_unit_loss[a1] = 1U;
+    unit_link_service_tick();
+    assert(g_chb_dab_status.fault_code == CHB_FAULT_UNIT_LINK && fake_fo_phases == 1U);
+    assert(g_chb_dab_status.state == CHB_STATE_FAULT && !fake_ac_pwm && !fake_dab_pwm);
+
+    setup_single_phase(CHB_AC_MODE_CLOSED_LOOP);
+    g_chb_dab_params.precharge_timeout_10ms = 1500U;
+    fake_unit_link[a1] = 0U;
+    g_chb_dab_command.run_enable = 1U;
+    unit_link_service_tick();
+    assert(g_chb_dab_status.state == CHB_STATE_PRECHARGE);
+    for (tick = 1U; tick < 1500U; ++tick)
+        unit_link_service_tick();
+    assert(g_chb_dab_status.state == CHB_STATE_KT1_SETTLE && fake_fo_phases == 0U);
+    unit_link_service_tick();
+    assert(g_chb_dab_status.state == CHB_STATE_FAULT && g_chb_dab_status.fault_code == CHB_FAULT_PRECHARGE_TIMEOUT);
+    puts("PASS continuous voltage gate, UNIT-only reset before FO, post-arm trip and 15 s startup timeout");
+}
+
+static void test_cancel_unit_reset(void)
+{
+    unsigned short fault;
+
+    for (fault = 0U; fault < 2U; ++fault)
+    {
+        setup_single_phase(CHB_AC_MODE_CLOSED_LOOP);
+        g_chb_dab_params.kt1_settle_10ms = 1U;
+        g_chb_dab_params.precharge_stable_10ms = 1U;
+        g_chb_dab_status.dc_voltage_min_v = 600.0F;
+        g_chb_dab_command.run_enable = 1U;
+        unit_link_service_tick();
+        unit_link_service_tick();
+        unit_link_service_tick();
+        assert(fake_unit_reset_high == 1U && fake_unit_reset_pulses == 1U && fake_fo_phases == 0U);
+        if (fault != 0U)
+        {
+            ChbDabControl_ForceFault(CHB_FAULT_HARDWARE);
+            assert(g_chb_dab_status.state == CHB_STATE_FAULT);
+        }
+        else
+        {
+            g_chb_dab_command.run_enable = 0U;
+            unit_link_service_tick();
+            assert(g_chb_dab_status.state == CHB_STATE_STOPPED);
+        }
+        assert(fake_unit_reset_high == 0U && fake_unit_reset_pulses == 1U && fake_fo_phases == 0U);
+    }
+    puts("PASS STOP and hardware FAULT release an active UNIT reset without arming FO");
 }
 
 static void test_zero_link_confirmation_and_normal_stop(void)
 {
     const unsigned short a1 = Com_A1_PluginUnit_5 - 2U;
+    unsigned short tick;
+
     setup_single_phase(CHB_AC_MODE_CLOSED_LOOP);
     g_chb_dab_params.precharge_stable_10ms = 0U;
     g_chb_dab_params.pll_lock_10ms = 0U;
@@ -1106,13 +1232,17 @@ static void test_zero_link_confirmation_and_normal_stop(void)
     g_chb_dab_command.run_enable = 1U;
     fake_unit_link[a1] = 0x0001U;
     unit_link_service_tick();
-    unit_link_service_tick();
-    assert(g_chb_dab_status.state == CHB_STATE_PRECHARGE && fake_fo_phases == 0U);
+    for (tick = 0U; tick <= CHB_PRECHARGE_FO_WAIT_10MS; ++tick)
+        unit_link_service_tick();
+    assert(g_chb_dab_status.state == CHB_STATE_KT1_SETTLE && fake_fo_phases == 0U);
     fake_unit_link[a1] = 0x0101U;
     unit_link_service_tick();
-    assert(g_chb_dab_status.state == CHB_STATE_PRECHARGE && fake_fo_phases == 1U);
+    assert(fake_unit_reset_high == 1U && fake_fo_phases == 0U);
     unit_link_service_tick();
-    assert(g_chb_dab_status.state == CHB_STATE_KT1_SETTLE);
+    unit_link_service_tick();
+    assert(fake_unit_reset_high == 0U && fake_fo_phases == 0U);
+    unit_link_service_tick();
+    assert(g_chb_dab_status.state == CHB_STATE_KT1_SETTLE && fake_fo_phases == 1U);
     unit_link_service_tick();
     assert(g_chb_dab_status.state == CHB_STATE_WAIT_PLL);
     g_chb_dab_status.pll_locked = 1U;
@@ -1176,6 +1306,8 @@ int main(void)
     assert(test_defaults.sample_period_s == 0.0001F);
     test_precharge_link_and_fo();
     test_precharge_fan_config();
+    test_precharge_voltage_stability_and_timeout();
+    test_cancel_unit_reset();
     test_zero_link_confirmation_and_normal_stop();
     test_open_loop_fo_gate_without_link();
 #if SST_TEST_UNIT_LINK_ONLY

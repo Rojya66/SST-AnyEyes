@@ -108,6 +108,13 @@
                         </toolChain>
                     </folderInfo>
                     <sourceEntries>
+                        <entry flags="VALUE_WORKSPACE_PATH|RESOLVED" kind="sourcePath" name=".codex/skills/ti-ccstudio-test-migration/rules"/>
+                        <entry flags="VALUE_WORKSPACE_PATH|RESOLVED" kind="sourcePath" name=".codex/skills/ti-ccstudio-test-migration/known-instruments"/>
+                        <entry flags="VALUE_WORKSPACE_PATH|RESOLVED" kind="sourcePath" name=".codex/skills/ti-ccstudio-test-migration/agents"/>
+                        <entry flags="VALUE_WORKSPACE_PATH|RESOLVED" kind="sourcePath" name=".codex/skills/ti-ccstudio-read-schematic/scripts"/>
+                        <entry flags="VALUE_WORKSPACE_PATH|RESOLVED" kind="sourcePath" name=".codex/skills/ti-ccstudio-migrate-to-ti/agents"/>
+                        <entry flags="VALUE_WORKSPACE_PATH|RESOLVED" kind="sourcePath" name=".codex/skills/ti-ccstudio-clang-code-coverage"/>
+                        <entry flags="VALUE_WORKSPACE_PATH|RESOLVED" kind="sourcePath" name=".codex/skills/ti-ccstudio-check-bp-compatibility"/>
                         <entry excluding="01_Drive/drivers/usbphyGS60.c|01_Drive/drivers/pruss.c|01_Drive/drivers/mailbox.c|01_Drive/drivers/hsi2c.c|01_Drive/drivers/cppi41dma.c|01_Drive/drivers/usbphyGS70.c|01_Drive/drivers/gpio_v2.c|01_Drive/drivers/uart_irda_cir.c|01_Drive/drivers/hs_mmcsd.c|00_Device/system_config/c674x/cache.c|02_Peripheral/01_DPRAM/SstDpramExtension.c|04_App/10_Host/SstDpramCommand.c|04_App/10_Host/SstDpramMaintenance.c|04_App/10_Host/SstDpramParameter.c|04_App/10_Host/SstDpramScreen.c|04_App/10_Host/SstDpramTelemetry.c" flags="VALUE_WORKSPACE_PATH|RESOLVED" kind="sourcePath" name="Source"/>
                     </sourceEntries>
                 </configuration>
@@ -220,6 +227,13 @@
                         </toolChain>
                     </folderInfo>
                     <sourceEntries>
+                        <entry flags="VALUE_WORKSPACE_PATH|RESOLVED" kind="sourcePath" name=".codex/skills/ti-ccstudio-test-migration/rules"/>
+                        <entry flags="VALUE_WORKSPACE_PATH|RESOLVED" kind="sourcePath" name=".codex/skills/ti-ccstudio-test-migration/known-instruments"/>
+                        <entry flags="VALUE_WORKSPACE_PATH|RESOLVED" kind="sourcePath" name=".codex/skills/ti-ccstudio-test-migration/agents"/>
+                        <entry flags="VALUE_WORKSPACE_PATH|RESOLVED" kind="sourcePath" name=".codex/skills/ti-ccstudio-read-schematic/scripts"/>
+                        <entry flags="VALUE_WORKSPACE_PATH|RESOLVED" kind="sourcePath" name=".codex/skills/ti-ccstudio-migrate-to-ti/agents"/>
+                        <entry flags="VALUE_WORKSPACE_PATH|RESOLVED" kind="sourcePath" name=".codex/skills/ti-ccstudio-clang-code-coverage"/>
+                        <entry flags="VALUE_WORKSPACE_PATH|RESOLVED" kind="sourcePath" name=".codex/skills/ti-ccstudio-check-bp-compatibility"/>
                         <entry excluding="01_Drive/drivers/usbphyGS60.c|01_Drive/drivers/pruss.c|01_Drive/drivers/mailbox.c|01_Drive/drivers/hsi2c.c|01_Drive/drivers/cppi41dma.c|01_Drive/drivers/usbphyGS70.c|01_Drive/drivers/gpio_v2.c|01_Drive/drivers/uart_irda_cir.c|01_Drive/drivers/hs_mmcsd.c|00_Device/system_config/c674x/cache.c|02_Peripheral/01_DPRAM/SstDpramExtension.c|04_App/10_Host/SstDpramCommand.c|04_App/10_Host/SstDpramMaintenance.c|04_App/10_Host/SstDpramParameter.c|04_App/10_Host/SstDpramScreen.c|04_App/10_Host/SstDpramTelemetry.c" flags="VALUE_WORKSPACE_PATH|RESOLVED" kind="sourcePath" name="Source"/>
                     </sourceEntries>
                 </configuration>

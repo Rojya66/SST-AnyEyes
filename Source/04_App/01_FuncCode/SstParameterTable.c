@@ -66,6 +66,17 @@ static const SST_PARAMETER parameters[] = {
     {(volatile void *)&g_chb_dab_params.dab_start_count, 1.0F, 0L, 4999L, 0U, 1U},
 }; /* parameters：37 个控制参数的固定地址、比例及范围映射。 */
 
+static const SST_PARAMETER voltage_kp_extended = {
+    (volatile void *)&g_chb_dab_params.voltage_kp, 10000.0F, -32768L, 32767L, 1U, 0U
+};
+
+static const SST_PARAMETER *SnapshotEntry(uint16_t index, uint16_t kp_encoding)
+{
+    if (index == 15U && kp_encoding == SST_VOLTAGE_KP_EXTENDED_ENCODING)
+        return &voltage_kp_extended;
+    return index < 37U ? &parameters[index] : &commands[index == 37U ? 2U : index - 34U];
+}
+
 /*==================================================================
  * 函数功能: 读取映射参数并按比例、符号和 16 位范围饱和编码
  * 输入参数: p：已经绑定地址、缩放及范围的 SST_PARAMETER 映射条目
@@ -170,13 +181,9 @@ uint16_t SstParameterTable_WriteParameter(uint16_t index, uint16_t value)
  * 返回值: 16位线上编码；越界返回0
  * 执行说明: 主循环调用；不在 FPGA 10 kHz ISR 内运行。
  *================================================================*/
-uint16_t SstParameterTable_SnapshotRead(uint16_t index)
+uint16_t SstParameterTable_SnapshotRead(uint16_t index, uint16_t kp_encoding)
 {
-    if (index < 37U)
-        return ReadEntry(&parameters[index]);
-    if (index < 42U)
-        return ReadEntry(&commands[index == 37U ? 2U : index - 34U]);
-    return 0;
+    return index < 42U ? ReadEntry(SnapshotEntry(index, kp_encoding)) : 0U;
 }
 
 /*==================================================================
@@ -200,8 +207,8 @@ uint16_t SstParameterTable_SnapshotValidateAt(const uint16_t *snapshot, uint16_t
         return SST_PARAM_BAD_ADDRESS;
     for (i = 0; i < 42; ++i)
     {
-        const SST_PARAMETER *p =
-            i < 37 ? &parameters[i] : &commands[i == 37 ? 2 : i - 34]; /* p：待校验快照字对应的唯一表条目。 */
+        /* 两种 Kp 比例使用同一有符号 16 位原码范围。 */
+        const SST_PARAMETER *p = SnapshotEntry(i, SST_VOLTAGE_KP_LEGACY_ENCODING);
         int32_t raw = p->isSigned ? (int32_t)(int16_t)snapshot[i] : (int32_t)snapshot[i];
         if (raw < p->minimum || raw > p->maximum)
         {
@@ -236,21 +243,11 @@ uint16_t SstParameterTable_SwitchTimingError(uint16_t stable_10ms, uint16_t time
  * 返回值: 无
  * 执行说明: 主循环调用；不在 FPGA 10 kHz ISR 内运行。
  *================================================================*/
-void SstParameterTable_SnapshotApply(const uint16_t *snapshot)
+void SstParameterTable_SnapshotApply(const uint16_t *snapshot, uint16_t kp_encoding)
 {
-    uint16_t i, /* i：快照恢复的索引。 */
-        n, /* n：快照命令字对应的唯一命令表索引。 */
-        result; /* result：经整体校验后写入参数条目的结果。 */
-    for (i = 1; i < 37; ++i)
-    {
-        result = WriteEntry(&parameters[i], snapshot[i]);
-        (void)result;
-    }
-    for (i = 37; i < 42; ++i)
-    {
-        n = i == 37 ? 2 : i - 34;
-        WriteEntry(&commands[n], snapshot[i]);
-    }
+    uint16_t index;
+    for (index = 1U; index < 42U; ++index)
+        (void)WriteEntry(SnapshotEntry(index, kp_encoding), snapshot[index]);
 }
 
 /*==================================================================
@@ -260,7 +257,7 @@ void SstParameterTable_SnapshotApply(const uint16_t *snapshot)
  * 返回值: 无
  * 执行说明: 后台完全停机调用；负PI由WriteEntry按int16解释，保留符号。
  *================================================================*/
-void SstParameterTable_SnapshotApplyChanged(const uint16_t *snapshot)
+void SstParameterTable_SnapshotApplyChanged(const uint16_t *snapshot, uint16_t kp_encoding)
 {
     uint16_t index; /* 快照字索引。 */
     /* 57项扩展参数事务的赋值路径：ApplyParameterSnapshot -> 本函数 -> WriteEntry。
@@ -273,11 +270,8 @@ void SstParameterTable_SnapshotApplyChanged(const uint16_t *snapshot)
      * 本函数不访问DPRAM、PWM或EEPROM，只在上层已整体校验后写变化项。 */
     for (index = 1U; index < 42U; ++index)
     {
-        if (snapshot[index] == SstParameterTable_SnapshotRead(index))
-            continue;
-        if (index < 37U)
-            WriteEntry(&parameters[index], snapshot[index]);
-        else
-            WriteEntry(&commands[index == 37U ? 2U : index - 34U], snapshot[index]);
+        const SST_PARAMETER *p = SnapshotEntry(index, kp_encoding);
+        if (snapshot[index] != ReadEntry(p))
+            (void)WriteEntry(p, snapshot[index]);
     }
 }

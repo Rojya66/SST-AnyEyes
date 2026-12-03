@@ -1,6 +1,6 @@
 //###########################################################################
 // FILE: SstParameterStore.c
-// FUNCTION: BL24C512A的v5参数镜像；追加风扇阈值，兼容v1..v4加载。
+// FUNCTION: BL24C512A的v7参数镜像；兼容v1..v6加载。
 //           参数表归SstParameterTable；停机判断归SstCommand。
 //###########################################################################
 #include <string.h>
@@ -12,17 +12,20 @@
 #include "ChbDabControl.h"
 #include "ChbBuildConfig.h"
 #include "EEProm.H"
+#include "CpuTask.h"
 static uint16_t storageResult, /* storageResult：最近一次参数保存/加载的 SST_PARAM_* 结果。 */
     storagePending, /* storagePending：异步参数保存正在执行的标志。 */
     storagePosition; /* storagePosition：参数镜像写入/提交/读回校验所处的步序。 */
-static uint32_t storageTick; /* storageTick：上次推进参数存储任务的 10 ms 节拍。 */
+static uint32_t storageTickMs; /* 最近一次 EEPROM 操作完成时的毫秒读数。 */
+#define SST_STORE_STEP_MS 10U
 /* SST_STORE_V1_LENGTH：旧版本参数镜像长度，92字节，载荷为42字。 */
 #define SST_STORE_V1_LENGTH 92U
 #define SST_STORE_V2_LENGTH 108U
 #define SST_STORE_V3_LENGTH 140U
 #define SST_STORE_V4_LENGTH 144U
+#define SST_STORE_VERSION 7U
 #define SST_STORE_SNAPSHOT_WORDS (SST_STORE_FAN_OFFSET + 2U)
-/* v5共148字节，地址0180h..0213h，仍按64字节逻辑页换算。 */
+/* v5..v7 均为148字节，地址0180h..0213h。v7仅改变电压外环 Kp 的比例。 */
 #define SST_STORE_LENGTH (8U + 2U * SST_STORE_SNAPSHOT_WORDS)
 static uint8_t storageImage[SST_STORE_LENGTH]; /* 不保存启停、开关输出或临时软件保护旁路。 */
 
@@ -98,8 +101,46 @@ static uint16_t StoreGet(uint16_t offset)
     return (uint16_t)storageImage[offset] | ((uint16_t)storageImage[offset + 1] << 8);
 }
 
-/* 以载荷下标报告第一个错误。旧镜像只校验其存在的段。 */
-static uint16_t StoreValidate(const uint16_t *snapshot, uint16_t words, uint16_t *error_index)
+/* 旧镜像按连续的UNIT 1..14编号，新接线保留两组501各自的第8口。 */
+static uint16_t StoreMoveLegacyUnits(uint16_t mask)
+{
+    return (mask & 0x007FU) | ((mask & 0x3F80U) << 1U);
+}
+
+static uint16_t StoreMigrateHardware(uint16_t *hardware, uint16_t *error_index)
+{
+    uint16_t index;
+    for (index = SST_HW_FO_A_ENABLE; index <= SST_HW_FO_C_ENABLE; ++index)
+    {
+        if ((hardware[index] & ~0x3FFFU) != 0U)
+        {
+            *error_index = index;
+            return SST_PARAM_RANGE;
+        }
+    }
+    for (index = SST_HW_PM_A1; index <= SST_HW_PM_C2; ++index)
+    {
+        const uint16_t allowed = ((index - SST_HW_PM_A1) % 2U == 0U) ? 0x00FFU : 0x003FU;
+        if ((hardware[index] & ~allowed) != 0U)
+        {
+            *error_index = index;
+            return SST_PARAM_RANGE;
+        }
+    }
+
+    for (index = SST_HW_FO_A_ENABLE; index <= SST_HW_FO_C_ENABLE; ++index)
+        hardware[index] = StoreMoveLegacyUnits(hardware[index]);
+    for (index = SST_HW_PM_A1; index <= SST_HW_PM_C2; index += 2U)
+    {
+        const uint16_t new_mask = StoreMoveLegacyUnits(hardware[index] | (hardware[index + 1U] << 8U));
+        hardware[index] = new_mask & 0x00FFU;
+        hardware[index + 1U] = new_mask >> 8U;
+    }
+    return SST_PARAM_OK;
+}
+
+/* 按已保存的段校验，旧接线只在本次读取的缓存中迁移。错误返回载荷下标。 */
+static uint16_t StoreValidateAndMigrate(uint16_t *snapshot, uint16_t words, uint8_t version, uint16_t *error_index)
 {
     uint16_t result = SstParameterTable_SnapshotValidateAt(snapshot, error_index);
     if (result != SST_PARAM_OK)
@@ -115,7 +156,11 @@ static uint16_t StoreValidate(const uint16_t *snapshot, uint16_t words, uint16_t
     }
     if (words >= SST_STORE_SWITCH_OFFSET)
     {
-        result = SstHardwareParameters_ValidateAt(&snapshot[SST_STORE_HARDWARE_OFFSET], error_index);
+        uint16_t *hardware = &snapshot[SST_STORE_HARDWARE_OFFSET];
+        if (version <= 5U)
+            result = StoreMigrateHardware(hardware, error_index);
+        if (result == SST_PARAM_OK)
+            result = SstHardwareParameters_ValidateAt(hardware, error_index);
         if (result != SST_PARAM_OK)
         {
             *error_index += SST_STORE_HARDWARE_OFFSET;
@@ -146,9 +191,9 @@ static uint16_t StoreValidate(const uint16_t *snapshot, uint16_t words, uint16_t
 }
 
 /*==================================================================
- * 函数功能: 停机时读取v1..v5镜像，整幅校验通过后才恢复活动参数
+ * 函数功能: 停机时读取v1..v7镜像，整幅校验通过后才恢复活动参数
  * 输入参数: error_index：输出镜像校验失败的载荷下标。
- *           fan_only：上电仅读取并应用v5风扇阈值。
+ *           fan_only：上电仅读取并应用v5..v7风扇阈值。
  * 返回值: SST_PARAM_* 操作结果
  * 执行说明: 参数镜像服务在初始化或主循环中调用。
  *================================================================*/
@@ -159,6 +204,7 @@ static uint16_t StoreLoad(uint16_t *error_index, uint16_t fan_only)
         length, /* length：由已识别版本决定的合法镜像字节数。 */
         words; /* 本次合法版本的载荷字数：42、50、66、68或70。 */
     uint16_t snapshot[SST_STORE_SNAPSHOT_WORDS]; /* 全幅解码缓存；校验前不写活动参数。 */
+    uint8_t version;
     if (SstCommand_IsStopped() == 0U)
         return SST_PARAM_BUSY;
     /* 带状态的连续读取：NACK必须失败，不能把旧缓存或FF当作有效参数。
@@ -167,27 +213,28 @@ static uint16_t StoreLoad(uint16_t *error_index, uint16_t fan_only)
         return SST_PARAM_STORAGE;
     if (storageImage[0] != 0x53 || storageImage[1] != 0x54)
         return SST_PARAM_STORAGE;
-    if (storageImage[2] == 1U && storageImage[3] == SST_STORE_V1_LENGTH)
+    version = storageImage[2];
+    if (version == 1U && storageImage[3] == SST_STORE_V1_LENGTH)
     {
         length = SST_STORE_V1_LENGTH;
         words = SST_STORE_LEGACY_OFFSET;
     }
-    else if (storageImage[2] == 2U && storageImage[3] == SST_STORE_V2_LENGTH)
+    else if (version == 2U && storageImage[3] == SST_STORE_V2_LENGTH)
     {
         length = SST_STORE_V2_LENGTH;
         words = SST_STORE_HARDWARE_OFFSET;
     }
-    else if (storageImage[2] == 3U && storageImage[3] == SST_STORE_V3_LENGTH)
+    else if (version == 3U && storageImage[3] == SST_STORE_V3_LENGTH)
     {
         length = SST_STORE_V3_LENGTH;
         words = SST_STORE_SWITCH_OFFSET;
     }
-    else if (storageImage[2] == 4U && storageImage[3] == SST_STORE_V4_LENGTH)
+    else if (version == 4U && storageImage[3] == SST_STORE_V4_LENGTH)
     {
         length = SST_STORE_V4_LENGTH;
         words = SST_STORE_FAN_OFFSET;
     }
-    else if (storageImage[2] == 5U && storageImage[3] == SST_STORE_LENGTH)
+    else if ((version >= 5U && version <= SST_STORE_VERSION) && storageImage[3] == SST_STORE_LENGTH)
     {
         length = SST_STORE_LENGTH;
         words = SST_STORE_SNAPSHOT_WORDS;
@@ -203,13 +250,14 @@ static uint16_t StoreLoad(uint16_t *error_index, uint16_t fan_only)
     /* 任一段非法，整幅镜像均不生效；包括PM、FO、FB等接线/保护字段。 */
     for (i = 0; i < words; ++i)
         snapshot[i] = StoreGet((uint16_t)(6 + 2 * i));
-    result = StoreValidate(snapshot, words, error_index);
+    result = StoreValidateAndMigrate(snapshot, words, version, error_index);
     if (result != SST_PARAM_OK)
         return result;
 
     if (!fan_only)
     {
-        SstParameterTable_SnapshotApply(snapshot);
+        SstParameterTable_SnapshotApply(snapshot, (version >= 7U) ?
+                                        SST_VOLTAGE_KP_EXTENDED_ENCODING : SST_VOLTAGE_KP_LEGACY_ENCODING);
         if (words >= SST_STORE_HARDWARE_OFFSET)
             SstLegacyParameters_ApplySnapshot(&snapshot[SST_STORE_LEGACY_OFFSET]);
         if (words >= SST_STORE_SWITCH_OFFSET)
@@ -255,7 +303,7 @@ uint16_t SstParameterStore_RequestWithError(uint16_t load, uint16_t *error_index
         return storageResult;
     }
     for (i = 0U; i < SST_STORE_LEGACY_OFFSET; ++i)
-        snapshot[i] = SstParameterTable_SnapshotRead(i);
+        snapshot[i] = SstParameterTable_SnapshotRead(i, SST_VOLTAGE_KP_EXTENDED_ENCODING);
     for (i = 0U; i < SST_LEGACY_PARAMETER_COUNT; ++i)
         snapshot[SST_STORE_LEGACY_OFFSET + i] = SstLegacyParameters_Read(i);
     SstHardwareParameters_Read(&snapshot[SST_STORE_HARDWARE_OFFSET]);
@@ -263,13 +311,13 @@ uint16_t SstParameterStore_RequestWithError(uint16_t load, uint16_t *error_index
     snapshot[SST_STORE_SWITCH_OFFSET + 1U] = g_chb_dab_params.switch_timeout_10ms;
     snapshot[SST_STORE_FAN_OFFSET] = g_chb_dab_params.fan_off_count;
     snapshot[SST_STORE_FAN_OFFSET + 1U] = g_chb_dab_params.fan_on_count;
-    result = StoreValidate(snapshot, SST_STORE_SNAPSHOT_WORDS, error_index);
+    result = StoreValidateAndMigrate(snapshot, SST_STORE_SNAPSHOT_WORDS, SST_STORE_VERSION, error_index);
     if (result != SST_PARAM_OK)
         return result;
     memset(storageImage, 0, sizeof(storageImage));
     storageImage[0] = 0x53;
     storageImage[1] = 0x54;
-    storageImage[2] = 5U;
+    storageImage[2] = SST_STORE_VERSION;
     storageImage[3] = SST_STORE_LENGTH;
     for (i = 0; i < SST_STORE_SNAPSHOT_WORDS; ++i)
         StorePut((uint16_t)(6 + 2 * i), snapshot[i]);
@@ -277,12 +325,12 @@ uint16_t SstParameterStore_RequestWithError(uint16_t load, uint16_t *error_index
     storagePending = 1;
     storagePosition = 0;
     storageResult = SST_PARAM_BUSY;
-    storageTick = (uint32_t)g_chb_dab_status.tick_10ms - 1;
+    storageTickMs = SstBoard_GetTick1ms() - SST_STORE_STEP_MS;
     return SST_PARAM_OK;
 }
 
 /*==================================================================
- * 函数功能: 每 10 ms 推进一步镜像保存：先使旧镜像无效，写入并提交后逐字节读回校验
+ * 函数功能: 按毫秒时钟分步保存镜像：先使旧镜像无效，写入并提交后逐字节读回校验
  * 输入参数: 无
  * 输出参数: 更新 EEPROM 镜像、storagePosition、storagePending 和 storageResult。
  * 返回值: 无
@@ -290,14 +338,11 @@ uint16_t SstParameterStore_RequestWithError(uint16_t load, uint16_t *error_index
  *================================================================*/
 void SstParameterStore_Service(void)
 {
-    uint32_t now =
-        (uint32_t)g_chb_dab_status.tick_10ms; /* now：当前 10 ms 节拍，用于限制每拍只执行一个 EEPROM 字节操作。 */
     uint16_t offset; /* offset：本拍写入或读回的镜像字节偏移。 */
     uint8_t value, /* value：本拍写入 EEPROM 的单字节值。 */
         ok; /* ok：EEPROM 单字节写入的 VALIDFLAG/INVALIDFLAG 结果。 */
-    if ((storagePending == 0U) || (now == storageTick))
+    if ((storagePending == 0U) || ((uint32_t)(SstBoard_GetTick1ms() - storageTickMs) < SST_STORE_STEP_MS))
         return;
-    storageTick = now;
     if (SstCommand_IsStopped() == 0U)
     {
         storagePending = 0;
@@ -305,7 +350,7 @@ void SstParameterStore_Service(void)
         return;
     }
     /* 先清除魔数，写完其余字节后恢复魔数，再逐字节读回校验。
-     * 每个 10 ms 节拍只处理一个字节，不在本服务内等待 EEPROM 写周期。 */
+     * 从上一笔事务完成时计时，避免横跨节拍边界的访问落在 EEPROM 的内部写周期内。 */
     if (storagePosition == 0)
     {
         offset = 0;
@@ -331,6 +376,7 @@ void SstParameterStore_Service(void)
             storageResult = SST_PARAM_STORAGE;
             return;
         }
+        storageTickMs = SstBoard_GetTick1ms();
         ++storagePosition;
         if (offset == SST_STORE_LENGTH - 1)
         {
@@ -346,6 +392,7 @@ void SstParameterStore_Service(void)
         storageResult = SST_PARAM_STORAGE;
         return;
     }
+    storageTickMs = SstBoard_GetTick1ms();
     ++storagePosition;
 }
 

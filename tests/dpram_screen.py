@@ -32,6 +32,7 @@ def main():
         for folder in ['00_Config', '01_FuncCode', '04_Control', '10_Host']:
             for path in (APP / folder).glob('*.h'):
                 shutil.copy2(path, work / path.name)
+        shutil.copy2(ROOT / 'Source/03_System/00_Board/SstUnitLayout.h', work)
         unit = work / 'screen.c'
         unit.write_text(body, encoding='utf-8')
         for phase, simulator, dpram in [(1, 0, 1), (0, 0, 1), (1, 1, 1), (1, 0, 0)]:
